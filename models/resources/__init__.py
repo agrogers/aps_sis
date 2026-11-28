@@ -1,5 +1,6 @@
 from . import html_parser
 from . import custom_name
+from . import aps_resource_term_override
 from . import model
 from . import ai_feedback
 from . import ai_saved_responses

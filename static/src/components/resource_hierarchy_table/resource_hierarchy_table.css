@@ -9,6 +9,14 @@
     z-index: 10;
 }
 
+body.aui-wallpaper-active .rht_root.wallpaper {
+    background-color: transparent !important;
+}
+
+body.aui-wallpaper-active .rht_root.wallpaper .rht_toolbar {
+    background-color: rgba(var(--bs-body-bg-rgb, 255, 255, 255), 0.78) !important;
+}
+
 /* ── Embedded mode (inside dashboard) ──────────────────────── */
 .rht_embedded .rht_scroll_container {
     overflow-x: auto !important; /* override Bootstrap's overflow-auto !important */
@@ -65,6 +73,20 @@
     margin-bottom: 6px;
     display: flex;
     align-items: center;
+}
+
+:is(
+    .o_web_client.o_dark,
+    .o_web_client.o_dark_mode,
+    .o_web_client[data-bs-theme="dark"],
+    body.o_dark,
+    body.o_dark_mode,
+    body[data-bs-theme="dark"],
+    html.o_dark,
+    html.o_dark_mode,
+    html[data-bs-theme="dark"]
+) :is(.rht_root .rht_page_title, .rht_root .rht_subject_header) {
+    color: var(--body-color, #f8f9fa) !important;
 }
 
 .rht_subject_icon {

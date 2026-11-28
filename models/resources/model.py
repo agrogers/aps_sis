@@ -430,9 +430,13 @@ class APSResource(models.Model):
         help='Public URL to share this resource with anyone.',
     )
     show_in_hierarchy = fields.Boolean(
-        string='Show in Hierarchy',
+        string='Show in Subject Overview and Course Explorer',
         default=False,
-        help='Include this resource in the Resource Hierarchy view.',
+        help='Include this resource in Subject Overview and Course Explorer.',
+    )
+    term_override_ids = fields.One2many(
+        'aps.resource.term.override', 'resource_id',
+        string='Subject Overview Term Overrides',
     )
     is_recently_viewed = fields.Boolean(
         string='Recently Viewed',

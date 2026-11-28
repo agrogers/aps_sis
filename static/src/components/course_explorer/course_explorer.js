@@ -10,6 +10,8 @@ import { ResourceLinkButtons } from "@aps_sis/components/resource_link_buttons/r
 
 const STORAGE_KEY = "aps_course_explorer";
 const TABLE_PREVIEW_LIMIT = 5;
+const TERM_FILTER_NUMBERS = Array.from({ length: 8 }, (_, index) => String(index + 1));
+const DEFAULT_TERM_FILTER_COLOR = "#6c757d";
 
 // ─── Recursive tree node sub-component ────────────────────────────────
 
@@ -17,6 +19,7 @@ export class CourseExplorerTreeNode extends Component {
     static template = "aps_sis.CourseExplorerTreeNode";
     static props = {
         node: { type: Object },
+        showTerms: { type: Boolean },
         activeSectionId: { type: Number, optional: true },
         depth: { type: Number },
         expandedIds: { type: Object },
@@ -152,6 +155,8 @@ export class CourseExplorer extends Component {
         this._lastRenderedMathVersion = -1;
         this._renderMathRaf = 0;
         this._loadDataRequestId = 0;
+        this._loadCohortsRequestId = 0;
+        this._loadTermBadgesRequestId = 0;
         this._contentObserver = null;
         this._contentObserverRoot = null;
         this._scrollAnchorCleanup = null;
@@ -177,7 +182,17 @@ export class CourseExplorer extends Component {
         this.state = useState({
             loading: false,
             subjects: [],
+            cohorts: [],
             selectedSubjectId: urlSubjectId || savedSubjectId || false,
+            selectedCohortId: "",
+            filterExpanded: false,
+            termFilters: TERM_FILTER_NUMBERS.map((number) => ({
+                number,
+                name: `Term ${number}`,
+                color: DEFAULT_TERM_FILTER_COLOR,
+            })),
+            selectedTermNumbers: [...TERM_FILTER_NUMBERS],
+            showTerms: saved.showTerms !== false,
             tree: [],
             contentSections: [],
             resourceToc: [],
@@ -214,6 +229,7 @@ export class CourseExplorer extends Component {
             );
             const subjectsStartedAt = performance.now();
             await this._loadSubjects();
+            await Promise.all([this._loadCohorts(), this._loadTermFilters()]);
             console.info(
                 "Course Explorer: subjects loaded in %dms (%d subjects)",
                 Math.round(performance.now() - subjectsStartedAt),
@@ -445,6 +461,7 @@ export class CourseExplorer extends Component {
                 activeSectionId: this.state.activeSectionId,
                 sidebarCollapsed: this.state.sidebarCollapsed,
                 resourceTocCollapsed: this.state.resourceTocCollapsed,
+                showTerms: this.state.showTerms,
                 scrollPosition: this.contentRef.el
                     ? this.contentRef.el.scrollTop
                     : 0,
@@ -712,6 +729,114 @@ export class CourseExplorer extends Component {
         if (!this.state.selectedSubjectId && this.state.sidebarCollapsed) {
             this.state.sidebarCollapsed = false;
             this._saveStorage();
+        }
+    }
+
+    async _loadCohorts() {
+        const requestId = ++this._loadCohortsRequestId;
+        const subjectId = this.state.selectedSubjectId;
+        if (!subjectId) {
+            this.state.cohorts = [];
+            this.state.selectedCohortId = "";
+            return;
+        }
+        const cohorts = await this.orm.call(
+            "aps.resources",
+            "get_hierarchy_cohorts",
+            [],
+        );
+        if (
+            requestId !== this._loadCohortsRequestId
+            || subjectId !== this.state.selectedSubjectId
+        ) {
+            return;
+        }
+        this.state.cohorts = cohorts || [];
+        if (!this.state.cohorts.some(
+            (cohort) => cohort.id === this.state.selectedCohortId,
+        )) {
+            this.state.selectedCohortId = "";
+        }
+    }
+
+    async _loadTermFilters() {
+        const tags = await this.orm.call(
+            "aps.resources",
+            "get_hierarchy_tags",
+            [],
+        );
+        const colorsByTerm = new Map();
+        for (const tag of tags || []) {
+            const match = (tag.name || "").trim().match(/^Term\s+([1-8])$/);
+            if (match && !colorsByTerm.has(match[1])) {
+                colorsByTerm.set(match[1], tag.color_hex || DEFAULT_TERM_FILTER_COLOR);
+            }
+        }
+        this.state.termFilters = TERM_FILTER_NUMBERS.map((number) => ({
+            number,
+            name: `Term ${number}`,
+            color: colorsByTerm.get(number) || DEFAULT_TERM_FILTER_COLOR,
+        }));
+    }
+
+    termFilterStyle(term) {
+        if (this.state.selectedTermNumbers.includes(term.number)) {
+            return `background-color: ${term.color}; border-color: ${term.color}; color: #fff;`;
+        }
+        return `background-color: transparent; border-color: ${term.color}; color: ${term.color};`;
+    }
+
+    toggleTermFilter(termNumber) {
+        const selected = new Set(this.state.selectedTermNumbers);
+        if (selected.has(termNumber)) {
+            selected.delete(termNumber);
+        } else {
+            selected.add(termNumber);
+        }
+        this.state.selectedTermNumbers = TERM_FILTER_NUMBERS.filter(
+            (number) => selected.has(number),
+        );
+    }
+
+    onShowTermsChange(ev) {
+        this.state.showTerms = ev.target.checked;
+        this._saveStorage();
+    }
+
+    async _loadTermBadges() {
+        const requestId = ++this._loadTermBadgesRequestId;
+        const subjectId = this.state.selectedSubjectId;
+        if (!subjectId) {
+            return;
+        }
+        const cohort = this.state.cohorts.find(
+            (item) => item.id === this.state.selectedCohortId,
+        );
+        const badges = await this.orm.call(
+            "aps.resources",
+            "get_course_explorer_term_badges",
+            [
+                subjectId,
+                cohort?.level_id || false,
+                cohort?.academic_year_id || false,
+            ],
+        );
+        if (
+            requestId !== this._loadTermBadgesRequestId
+            || subjectId !== this.state.selectedSubjectId
+        ) {
+            return;
+        }
+        const badgesByResource = new Map(
+            badges.map((resource) => [resource.id, resource.termBadges]),
+        );
+        this._applyTermBadges(this.state.tree, badgesByResource);
+    }
+
+    _applyTermBadges(nodes, badgesByResource) {
+        for (const node of nodes) {
+            node.termBadges = badgesByResource.get(node.id) || [];
+            this._applyTermBadges(node.children || [], badgesByResource);
         }
     }
 
@@ -1061,6 +1186,7 @@ export class CourseExplorer extends Component {
 
     async onSubjectChange(ev) {
         this._cancelBookmarkScroll("subject changed");
+        this._loadTermBadgesRequestId++;
         this._assessmentTargetSectionId = 0;
         // Save current subject's expanded state before switching
         if (this.state.selectedSubjectId) {
@@ -1076,9 +1202,22 @@ export class CourseExplorer extends Component {
         this._expandedIds = new Set(restored);
         this.state.expandedNodeIds = [...this._expandedIds];
         this._saveStorage();
+        await this._loadCohorts();
         await this._loadData();
+        if (this.state.selectedCohortId) {
+            await this._loadTermBadges();
+        }
         this._restoreScroll();
         this._updateUrlState({ immediate: true });
+    }
+
+    async onCohortChange(ev) {
+        this.state.selectedCohortId = ev.target.value;
+        await this._loadTermBadges();
+    }
+
+    toggleCohortFilter() {
+        this.state.filterExpanded = !this.state.filterExpanded;
     }
 
     toggleSidebar() {
@@ -1520,6 +1659,32 @@ export class CourseExplorer extends Component {
 
     get overallColor() {
         return getColorForPercent(this.overallAvgScore);
+    }
+
+    get hasActiveTermFilters() {
+        return this.state.selectedTermNumbers.length !== TERM_FILTER_NUMBERS.length;
+    }
+
+    get visibleTree() {
+        if (!this.hasActiveTermFilters) {
+            return this.state.tree;
+        }
+        const selectedTerms = new Set(this.state.selectedTermNumbers);
+        const filterNodes = (nodes) => nodes.reduce((visible, node) => {
+            const children = filterNodes(node.children || []);
+            const hasMatchingTerm = (node.termBadges || []).some(
+                (badge) => selectedTerms.has(String(badge.number)),
+            );
+            if (hasMatchingTerm || children.length) {
+                visible.push({
+                    ...node,
+                    children,
+                    has_children: children.length > 0,
+                });
+            }
+            return visible;
+        }, []);
+        return filterNodes(this.state.tree);
     }
 
     get visibleContentSections() {

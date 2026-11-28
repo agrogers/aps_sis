@@ -270,6 +270,7 @@
                             </group>
                         </page>
                         <page string="Notes" invisible="has_notes=='no'">
+                            <widget name="resource_notes_speaker"/>
                             <field name="notes"  invisible="has_notes not in ['yes','use_parent']" 
                                     nolabel="1" placeholder="Enter the notes for this resource." readonly="has_notes=='use_parent'"/>
                             <group invisible="not has_notes=='use_parent'" >
@@ -627,6 +628,24 @@
                             </div>
                         </page>
 
+                        <page string="Schedule" name="subject_overview_terms"
+                              invisible="not show_in_hierarchy" groups="aps_sis.group_aps_teacher">
+                            <p class="text-muted">
+                                Override Term highlights for a year level and academic year.
+                                These settings flow down through Display Parent; a child's own
+                                override takes precedence. An empty Term Tags selection suppresses
+                                Term highlights. Resource tags and Course Explorer remain unchanged.
+                            </p>
+                            <field name="term_override_ids">
+                                <list editable="bottom">
+                                    <field name="level_id" options="{'no_create': True}"/>
+                                    <field name="academic_year_id" options="{'no_create': True}"/>
+                                    <field name="term_tag_ids" widget="many2many_tags"
+                                           options="{'no_create': True}"/>
+                                </list>
+                            </field>
+                        </page>
+
                     </notebook>
                 </sheet>
                 <chatter groups="aps_sis.group_aps_teacher"/>
@@ -714,7 +733,7 @@
                 <filter name="has_answer_use_parent" string="Uses Parent Answer" domain="[('has_answer','=','use_parent')]"/>
                 <filter name="has_child_resources" string="Has Linked Resources" domain="[('has_child_resources','=','yes')]"/>
                 <filter name="has_supporting_resources" string="Has Supporting Resources" domain="[('has_supporting_resources','=','yes')]"/>
-                <filter name="show_in_hierarchy" string="In Hierarchy" domain="[('show_in_hierarchy','=',True)]"/>
+                <filter name="show_in_hierarchy" string="In Subject Overview and Course Explorer" domain="[('show_in_hierarchy','=',True)]"/>
                 <separator/>
                 <filter name="category_mandatory" string="Mandatory" domain="[('category','=','mandatory')]"/>
                 <filter name="category_optional" string="Optional" domain="[('category','=','optional')]"/>

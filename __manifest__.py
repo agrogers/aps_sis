@@ -1,13 +1,13 @@
 {
 	'name': 'APEX - Academic Progress and Excellence',
-	'version': '18.0.1.0.76',
+	'version': '18.0.1.0.77',
 	'icon': '/aps_sis/static/description/icon.png',
 	'category': 'Tools',
 	'summary': 'Allow the assigning and tracking of academic tasks such as homework, exams etc.',
 	'description': 'APEX - Academic Progress and Excellence. Helps to track student progress. It will work with  EduCat SIS',
 	'author': 'APS',
 	'license': 'LGPL-3',
-	'depends': ['base', 'web', 'mail', 'portal', 'hr', 'hr_contract_extended', 'hr_skills', 'partner_multi_relation', 'spreadsheet_dashboard', 'calendar', 'aps_ai', 'aui_enhancements', 'id_photo_sync'],
+	'depends': ['base', 'web', 'mail', 'portal', 'hr', 'hr_contract_extended', 'hr_skills', 'partner_multi_relation', 'spreadsheet_dashboard', 'calendar', 'aps_ai', 'ar_tts', 'aui_enhancements', 'id_photo_sync'],
 	'post_init_hook': 'post_init_hook',
 	'data': [
 		'security/groups.xml',
@@ -190,7 +190,9 @@
 			'aps_sis/static/src/css/submission_score_widget.dark.scss',
 		],
 		'web.assets_unit_tests': [
+			'aps_sis/static/tests/course_explorer.test.js',
 			'aps_sis/static/tests/teacher_dashboard.test.js',
+			'aps_sis/static/tests/resource_hierarchy_table.test.js',
 		],
 	},
 	'installable': True,

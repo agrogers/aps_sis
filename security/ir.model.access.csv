@@ -4,6 +4,9 @@ access_aps_resource_types_teacher,aps.resource.types.teacher,model_aps_resource_
 access_aps_resource_tags_teacher,aps.resource.tags.teacher,model_aps_resource_tags,aps_sis.group_aps_teacher,1,1,1,1
 access_aps_resource_task_teacher,aps.resource.task.teacher,model_aps_resource_task,aps_sis.group_aps_teacher,1,1,1,1
 access_aps_resource_custom_name_teacher,aps.resource.custom.name.teacher,model_aps_resource_custom_name,aps_sis.group_aps_teacher,1,1,1,1
+access_aps_resource_term_override_teacher,aps.resource.term.override.teacher,model_aps_resource_term_override,aps_sis.group_aps_teacher,1,1,1,1
+access_aps_resource_term_override_manager,aps.resource.term.override.manager,model_aps_resource_term_override,aps_sis.group_aps_manager,1,1,1,1
+access_aps_resource_term_override_student,aps.resource.term.override.student,model_aps_resource_term_override,aps_sis.group_aps_student,1,0,0,0
 access_aps_resource_submission_teacher,aps.resource.submission.teacher,model_aps_resource_submission,aps_sis.group_aps_teacher,1,1,1,1
 access_aps_weekly_submission_result_teacher,aps.weekly.submission.result.teacher,model_aps_weekly_submission_result,aps_sis.group_aps_teacher,1,1,1,1
 access_aps_weekly_submission_result_student,aps.weekly.submission.result.student,model_aps_weekly_submission_result,aps_sis.group_aps_student,1,0,0,0

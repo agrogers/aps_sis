@@ -34,6 +34,40 @@
 
 ## Overview
 
+### Subject Overview cohort Term highlights
+
+Enable **Show in Subject Overview and Course Explorer** on a resource to show
+its **Subject Overview Terms** tab. Add one row per **Year Level + Academic
+Year** and select any number of existing resource tags whose names start with
+`Term `. The academic year defaults to the current year. An empty Term Tags
+selection deliberately suppresses Term highlighting for that cohort.
+
+Teachers use the **Cohort** dropdown to choose a level/year pair from active
+classes for the selected subject(s). Current-year cohorts appear first.
+**Default Terms** displays the original resource tags.
+
+Students do not choose a cohort. Their subject list is limited to subjects in
+their active enrolments, and Term overrides are resolved automatically using
+their current student level and the current academic year.
+
+A resource's own cohort override wins; otherwise the nearest override along
+**Display Parent** applies, including to children with their own default Term
+tags. If no override exists, the resource's defaults apply. Delete an override
+row to restore inheritance/defaults. Other tag highlights and all stored
+resource tags remain unchanged. Course Explorer starts with default Term tags;
+teachers can use its cohort filter to apply the same overrides as Subject
+Overview. Its cohort choices use the shared options across hierarchy-visible
+subjects, so filtering the course content to one subject does not hide cohorts
+needed for cross-level Term overrides. The embedded Subject Overview has been
+removed from Teacher Dashboard. Course Explorer's eight Term buttons filter
+the sidebar tree; selected Terms are filled with their configured tag colors,
+and matching ancestors remain visible to preserve the hierarchy. The **Show
+Terms** checkbox hides only sidebar badges, not the term filter, and its
+preference is remembered in the browser.
+
+Upgrade `aps_sis` after deployment to create the override model and reload
+views/security, then reload web assets. Existing resource tags need no migration.
+
 ### Certificate PDF page sizing
 
 A4 certificate paper formats explicitly use 96 DPI, matching Odoo's effective

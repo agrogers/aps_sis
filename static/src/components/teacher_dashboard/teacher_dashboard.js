@@ -2,7 +2,6 @@ import { Component, useState, onWillStart } from "@odoo/owl";
 import { useService } from "@web/core/utils/hooks";
 import { registry } from "@web/core/registry";
 import { user } from "@web/core/user";
-import { ResourceHierarchyTable } from "../resource_hierarchy_table/resource_hierarchy_table";
 import { PercentPie } from "../percent_pie/percent_pie";
 import { BadgeDecoratorDisplay } from "../../js/badge_decorator_widget";
 
@@ -28,7 +27,7 @@ function _normalizeResourceId(value) {
 
 export class TeacherDashboard extends Component {
     static template = "aps_sis.TeacherDashboard";
-    static components = { ResourceHierarchyTable, PercentPie, BadgeDecoratorDisplay };
+    static components = { PercentPie, BadgeDecoratorDisplay };
     static props = {
         action: { type: Object, optional: true },
         actionId: { type: Number, optional: true },

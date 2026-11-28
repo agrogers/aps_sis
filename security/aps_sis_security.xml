@@ -57,6 +57,45 @@
             <field name="groups" eval="[(4, ref('group_aps_teacher'))]"/>
         </record>
 
+        <record id="rule_aps_resource_term_override_teacher" model="ir.rule">
+            <field name="name">Teacher (APEX): Own or Subject Resource Term Overrides</field>
+            <field name="model_id" ref="model_aps_resource_term_override"/>
+            <field name="domain_force">
+                ['&amp;',
+                  ('resource_id.name', 'not ilike', 'Home Study'),
+                  '|',
+                  ('resource_id.create_uid', '=', user.id),
+                  '&amp;',
+                  ('resource_id.subjects.class_ids.academic_year_id.is_current', '=', True),
+                  '|',
+                  ('resource_id.subjects.class_ids.teacher_ids', '=', user.partner_id.id),
+                  ('resource_id.subjects.class_ids.assistant_teacher_ids', '=', user.partner_id.id)]
+            </field>
+            <field name="groups" eval="[(4, ref('group_aps_teacher'))]"/>
+        </record>
+
+        <record id="rule_aps_resource_term_override_manager" model="ir.rule">
+            <field name="name">Manager (APEX): All Resource Term Overrides</field>
+            <field name="model_id" ref="model_aps_resource_term_override"/>
+            <field name="domain_force">[(1, '=', 1)]</field>
+            <field name="groups" eval="[(4, ref('group_aps_manager'))]"/>
+        </record>
+
+        <record id="rule_aps_resource_term_override_student" model="ir.rule">
+            <field name="name">Student (APEX): Enrolled Subject Resource Term Overrides</field>
+            <field name="model_id" ref="model_aps_resource_term_override"/>
+            <field name="domain_force">
+                [
+                    ('resource_id.subjects.class_ids.enrollment_ids.student_id.partner_id', '=', user.partner_id.id),
+                    ('resource_id.subjects.class_ids.enrollment_ids.state', '=', 'enrolled'),
+                    ('resource_id.subjects.class_ids.enrollment_ids.active', '=', True),
+                    ('level_id', 'in', user.partner_id.aps_student_ids.level_id.ids),
+                    ('academic_year_id.is_current', '=', True)
+                ]
+            </field>
+            <field name="groups" eval="[(4, ref('group_aps_student'))]"/>
+        </record>
+
         <record id="rule_aps_resource_types_teacher" model="ir.rule">
             <field name="name">Teacher (APEX): All Resource Types</field>
             <field name="model_id" ref="model_aps_resource_types"/>

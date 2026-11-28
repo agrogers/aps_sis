@@ -1,6 +1,7 @@
 import { Component, useState, onWillStart, onMounted, onPatched, onWillUnmount } from "@odoo/owl";
 import { useService } from "@web/core/utils/hooks";
 import { registry } from "@web/core/registry";
+import { user } from "@web/core/user";
 import { ResourceNotesDialog } from "./resource_notes_dialog";
 import { ResourceLinkButtons } from "@aps_sis/components/resource_link_buttons/resource_link_buttons";
 
@@ -30,11 +31,9 @@ export class ResourceHierarchyTable extends Component {
         this.orm = useService("orm");
         this.actionService = useService("action");
         this.dialogService = useService("dialog");
+        this._hierarchyRequest = 0;
         this._embedded = !!this.props.embedded;
-        this._studentMode = !!(
-            this.props.studentMode ||
-            this.props.action?.context?.student_mode
-        );
+        this._studentMode = !!this.props.studentMode;
 
         const saved = this._loadStorage();
         // If sharedTagStorageKey is set, load activeTagIds from the shared key
@@ -53,7 +52,11 @@ export class ResourceHierarchyTable extends Component {
         this.state = useState({
             loading: true,
             subjects: [],
-            selectedSubjectId: ctxSubject || saved.selectedSubjectId || false,
+            canSelectCohort: false,
+            selectedSubjectId: ctxSubject || (this._studentMode ? false : saved.selectedSubjectId || false),
+            cohorts: [],
+            selectedCohortId: this._studentMode ? "" : saved.selectedCohortId || "",
+            studentMode: this._studentMode,
             hierarchyData: [],
             zoom: saved.zoom || 1,
             scrollLeft: saved.scrollLeft || 0,
@@ -75,10 +78,24 @@ export class ResourceHierarchyTable extends Component {
         document.addEventListener("touchstart", this._onDocumentTouch, true);
 
         onWillUnmount(() => {
+            this._hierarchyRequest++;
             document.removeEventListener("touchstart", this._onDocumentTouch, true);
         });
 
         onWillStart(async () => {
+            const [isStudent, isManager, isTeacher] = await Promise.all([
+                user.hasGroup("aps_sis.group_aps_student"),
+                user.hasGroup("aps_sis.group_aps_manager"),
+                user.hasGroup("aps_sis.group_aps_teacher"),
+            ]);
+            this._studentMode = !!this.props.studentMode || (isStudent && !isManager);
+            this.state.studentMode = this._studentMode;
+            this.state.canSelectCohort = isManager || isTeacher;
+            if (this._studentMode) {
+                this.state.selectedSubjectId = ctxSubject || false;
+                this.state.selectedCohortId = "";
+            }
+
             const promises = [this._loadHierarchyTags()];
             if (!this._embedded) {
                 promises.push(this._loadSubjects());
@@ -171,6 +188,7 @@ export class ResourceHierarchyTable extends Component {
             zoom: this.state.zoom,
             scrollLeft: el ? el.scrollLeft : this.state.scrollLeft,
             selectedSubjectId: this.state.selectedSubjectId,
+            selectedCohortId: this.state.selectedCohortId,
             maxVisibleDepth: this.state.maxVisibleDepth === Infinity ? null : this.state.maxVisibleDepth,
             expanded: [...this._expanded],
             collapsed: [...this._collapsed],
@@ -210,6 +228,12 @@ export class ResourceHierarchyTable extends Component {
             "get_hierarchy_subjects",
             [],
         );
+        if (
+            this.state.selectedSubjectId &&
+            !this.state.subjects.some((subject) => subject.id === Number(this.state.selectedSubjectId))
+        ) {
+            this.state.selectedSubjectId = false;
+        }
     }
 
     async _loadHierarchyTags() {
@@ -221,21 +245,48 @@ export class ResourceHierarchyTable extends Component {
     }
 
     async _loadHierarchy() {
+        const request = ++this._hierarchyRequest;
         this.state.loading = true;
         const subjectId = this.state.selectedSubjectId || false;
         const categoryId = this._embedded ? (this.props.fixedCategoryId || false) : false;
-        this._rawData = await this.orm.call(
-            "aps.resources",
-            "get_hierarchy_table_data",
-            [subjectId],
-            { category_id: categoryId },
-        );
-        this.state.globalMaxDepth = Math.max(0, ...this._rawData.map((g) => g.max_depth));
-        if (this.state.maxVisibleDepth === Infinity) {
-            this.state.maxVisibleDepth = this.state.globalMaxDepth;
+        try {
+            const cohorts = this._studentMode
+                ? []
+                : await this.orm.call(
+                    "aps.resources", "get_hierarchy_cohorts", [subjectId],
+                    { category_id: categoryId },
+                );
+            if (request !== this._hierarchyRequest) return;
+            this.state.cohorts = cohorts;
+            const cohort = this._studentMode
+                ? false
+                : cohorts.find((item) => item.id === this.state.selectedCohortId);
+            if (!cohort) {
+                this.state.selectedCohortId = "";
+            }
+            this._saveStorage();
+            const data = await this.orm.call(
+                "aps.resources",
+                "get_hierarchy_table_data",
+                [subjectId],
+                {
+                    category_id: categoryId,
+                    level_id: cohort?.level_id || false,
+                    academic_year_id: cohort?.academic_year_id || false,
+                },
+            );
+            if (request !== this._hierarchyRequest) return;
+            this._rawData = data;
+            this.state.globalMaxDepth = Math.max(0, ...data.map((g) => g.max_depth));
+            if (this.state.maxVisibleDepth === Infinity) {
+                this.state.maxVisibleDepth = this.state.globalMaxDepth;
+            }
+            this._rebuildRows();
+        } finally {
+            if (request === this._hierarchyRequest) {
+                this.state.loading = false;
+            }
         }
-        this._rebuildRows();
-        this.state.loading = false;
     }
 
     _rebuildRows() {
@@ -344,6 +395,13 @@ export class ResourceHierarchyTable extends Component {
     async onSubjectChange(ev) {
         const val = ev.target.value;
         this.state.selectedSubjectId = val ? parseInt(val, 10) : false;
+        this._saveStorage();
+        await this._loadHierarchy();
+    }
+
+    async onCohortChange(ev) {
+        if (this._studentMode) return;
+        this.state.selectedCohortId = ev.target.value;
         this._saveStorage();
         await this._loadHierarchy();
     }

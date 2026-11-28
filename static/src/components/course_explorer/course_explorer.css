@@ -40,17 +40,93 @@
 
 .ce_toolbar {
     padding: 8px 10px;
-    border-bottom: 1px solid var(--o-border-color, #dee2e6);
+    border-bottom: none;
     display: flex;
     align-items: center;
     gap: 6px;
     flex-shrink: 0;
 }
 
+.ce_filter_panel {
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--o-border-color, #dee2e6);
+    flex-shrink: 0;
+}
+
+.ce_filter_label {
+    display: block;
+    margin-bottom: 4px;
+    color: rgba(255, 255, 255, 0.72);
+    font-size: 0.75rem;
+}
+
+.ce_cohort_select {
+    width: 100%;
+    font-size: 0.8rem;
+    color: rgba(255, 255, 255, 0.85);
+    background-color: #333333;
+}
+
+.ce_subject_select,
+.ce_cohort_select {
+    --form-select-bg-img: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3e%3cpath fill='none' stroke='%23f8f9fa' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='m2 5 6 6 6-6'/%3e%3c/svg%3e");
+}
+
+.ce_cohort_select option {
+    color: rgba(255, 255, 255, 0.85);
+    background-color: #333333;
+}
+
+.ce_term_filter_label {
+    margin-top: 8px;
+}
+
+.ce_term_filter_row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.ce_term_filter_buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 3px;
+}
+
+.ce_term_filter_button {
+    appearance: none;
+    padding: 0;
+    cursor: pointer;
+    transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.ce_show_terms_toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+    margin: 0;
+    color: rgba(255, 255, 255, 0.8);
+    font-size: 0.7rem;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.ce_show_terms_toggle input {
+    margin: 0;
+}
+
+.ce_term_filter_button:focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: 2px;
+}
+
 .ce_subject_select {
     flex: 1;
     min-width: 0;
     font-size: 0.85rem;
+    font-weight: 700;
     color: rgba(255, 255, 255, 0.8);
     background-color: #333333;
 }
@@ -68,6 +144,10 @@
 
 .ce_tree_control:hover {
     color: var(--o-primary-dark, #0056b3);
+}
+
+.ce_filter_toggle_active {
+    color: #fff;
 }
 
 /* ── Tree container ──────────────────────────────────────────────── */
@@ -159,6 +239,31 @@
 .ce_node_label_active {
     color: var(--o-primary, #007bff);
     font-weight: 600;
+}
+
+.ce_term_badges {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    margin-right: 4px;
+    flex-shrink: 0;
+}
+
+.ce_term_badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 17px;
+    height: 17px;
+    flex-shrink: 0;
+    border: 1px solid rgba(255, 255, 255, 0.7);
+    border-radius: 5px;
+    background-color: #6c757d;
+    color: #fff;
+    font-size: 0.65rem;
+    font-weight: 700;
+    line-height: 1;
+    text-shadow: 0 1px 1px rgba(0, 0, 0, 0.7);
 }
 
 /* ── Progress indicator ──────────────────────────────────────────── */

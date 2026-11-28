@@ -2,12 +2,12 @@
 <templates xml:space="preserve">
 
     <t t-name="aps_sis.ResourceHierarchyTable">
-        <div t-att-class="props.embedded ? 'rht_root rht_embedded d-flex flex-column' : 'rht_root d-flex flex-column vh-100 bg-100'">
+        <div t-att-class="props.embedded ? 'rht_root rht_embedded d-flex flex-column' : 'rht_root wallpaper d-flex flex-column vh-100 bg-100'">
 
             <!-- ── Toolbar (hidden in embedded mode) ─────── -->
             <t t-if="!props.embedded">
             <div class="rht_toolbar d-flex align-items-center gap-3 px-3 py-2 bg-white border-bottom shadow-sm flex-wrap">
-                <h4 class="mb-0 fw-bold text-primary">
+                <h4 class="rht_page_title mb-0 fw-bold text-primary">
                     <i class="fa fa-th me-2"/>Subject Overview
                 </h4>
 
@@ -68,6 +68,23 @@
                     </select>
                 </div>
 
+                <div t-if="state.canSelectCohort &amp;&amp; !state.studentMode"
+                     class="d-flex align-items-center gap-2">
+                    <label class="mb-0 fw-semibold text-muted small" for="rht_cohort_filter">Cohort:</label>
+                    <select id="rht_cohort_filter"
+                            class="form-select form-select-sm"
+                            style="width: auto; min-width: 180px;"
+                            t-on-change="onCohortChange">
+                        <option value="" t-att-selected="!state.selectedCohortId">Default Terms</option>
+                        <t t-foreach="state.cohorts" t-as="cohort" t-key="cohort.id">
+                            <option t-att-value="cohort.id"
+                                    t-att-selected="state.selectedCohortId === cohort.id">
+                                <t t-esc="cohort.name"/>
+                            </option>
+                        </t>
+                    </select>
+                </div>
+
                 <!-- Zoom controls -->
                 <div class="btn-group btn-group-sm" role="group">
                     <button class="btn btn-outline-secondary" t-on-click="zoomOut" title="Zoom Out">
@@ -99,7 +116,7 @@
                         <div class="d-flex flex-column justify-content-center align-items-center p-5 text-muted">
                             <i class="fa fa-th fa-3x mb-1 opacity-25"/>
                             <p class="fs-5">No hierarchy resources found.</p>
-                            <p class="small">Enable <strong>Show in Hierarchy</strong> on resources to populate this view.</p>
+                            <p class="small">Enable <strong>Show in Subject Overview and Course Explorer</strong> on resources to populate this view.</p>
                         </div>
                     </t>
                 </t>

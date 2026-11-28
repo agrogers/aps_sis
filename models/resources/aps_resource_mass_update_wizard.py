@@ -119,7 +119,7 @@ class APSResourceMassUpdateWizard(models.TransientModel):
     update_allow_subject_editing = fields.Boolean(string='Allow Subject Editing')
     allow_subject_editing_value = fields.Boolean(string='Value', default=True)
 
-    update_show_in_hierarchy = fields.Boolean(string='Show in Hierarchy')
+    update_show_in_hierarchy = fields.Boolean(string='Show in Subject Overview and Course Explorer')
     show_in_hierarchy_value = fields.Boolean(string='Value', default=True)
 
     update_auto_assign = fields.Boolean(string='Auto Assign')

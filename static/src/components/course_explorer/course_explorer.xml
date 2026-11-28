@@ -28,6 +28,19 @@
                 <t t-esc="props.node.name"/>
             </a>
 
+            <div t-if="props.showTerms &amp;&amp; props.node.termBadges &amp;&amp; props.node.termBadges.length"
+                 class="ce_term_badges">
+                <span t-foreach="props.node.termBadges"
+                      t-as="termBadge"
+                      t-key="termBadge.id"
+                      class="ce_term_badge"
+                      t-att-title="termBadge.name"
+                      t-att-aria-label="termBadge.name"
+                      t-att-style="termBadge.color ? 'background-color: ' + termBadge.color : ''">
+                    <t t-esc="termBadge.number"/>
+                </span>
+            </div>
+
             <!-- Progress indicator -->
             <t t-if="props.node.progress !== undefined">
                 <div class="ce_progress_cell">
@@ -107,6 +120,7 @@
             <t t-foreach="props.node.children" t-as="child" t-key="child.id">
                 <CourseExplorerTreeNode
                     node="child"
+                    showTerms="props.showTerms"
                     activeSectionId="props.activeSectionId"
                     depth="props.depth + 1"
                     expandedIds="props.expandedIds"
@@ -139,6 +153,16 @@
                             </option>
                         </t>
                     </select>
+                    <button type="button"
+                            class="ce_tree_control ce_filter_toggle btn btn-link btn-sm p-0"
+                            t-att-class="state.filterExpanded || hasActiveTermFilters ? 'ce_filter_toggle_active' : ''"
+                            title="Filter by cohort and term"
+                            aria-label="Filter by cohort and term"
+                            aria-controls="ce_course_explorer_filters"
+                            t-att-aria-expanded="state.filterExpanded"
+                            t-on-click="toggleCohortFilter">
+                        <i class="fa fa-filter"/>
+                    </button>
                     <button type="button" class="ce_tree_control btn btn-link btn-sm p-0"
                             title="Expand all" aria-label="Expand all" t-on-click="expandAll">
                         <i class="fa fa-plus-square-o"/>
@@ -191,11 +215,52 @@
                     </div>
                 </div>
 
+                <div t-if="state.filterExpanded &amp;&amp; state.selectedSubjectId"
+                     id="ce_course_explorer_filters"
+                     class="ce_filter_panel">
+                    <label class="ce_filter_label" for="ce_cohort_filter">Cohort</label>
+                    <select id="ce_cohort_filter"
+                            class="ce_cohort_select form-select form-select-sm"
+                            t-on-change="onCohortChange">
+                        <option value="" t-att-selected="!state.selectedCohortId">Default Terms</option>
+                        <t t-foreach="state.cohorts" t-as="cohort" t-key="cohort.id">
+                            <option t-att-value="cohort.id"
+                                    t-att-selected="state.selectedCohortId === cohort.id">
+                                <t t-esc="cohort.name"/>
+                            </option>
+                        </t>
+                    </select>
+                    <label class="ce_filter_label ce_term_filter_label">Terms</label>
+                    <div class="ce_term_filter_row">
+                        <div class="ce_term_filter_buttons" role="group" aria-label="Filter by term">
+                            <button t-foreach="state.termFilters"
+                                    t-as="term"
+                                    t-key="term.number"
+                                    type="button"
+                                    class="ce_term_badge ce_term_filter_button"
+                                    t-att-style="termFilterStyle(term)"
+                                    t-att-title="term.name"
+                                    t-att-aria-label="term.name"
+                                    t-att-aria-pressed="state.selectedTermNumbers.includes(term.number)"
+                                    t-on-click="() => this.toggleTermFilter(term.number)">
+                                <t t-esc="term.number"/>
+                            </button>
+                        </div>
+                        <label class="ce_show_terms_toggle">
+                            <input type="checkbox"
+                                   t-att-checked="state.showTerms"
+                                   t-on-change="onShowTermsChange"/>
+                            <span>Show Terms</span>
+                        </label>
+                    </div>
+                </div>
+
                 <!-- Scrollable tree -->
                 <div class="ce_tree_container">
-                    <t t-foreach="state.tree" t-as="root" t-key="root.id">
+                    <t t-foreach="visibleTree" t-as="root" t-key="root.id">
                         <CourseExplorerTreeNode
                             node="root"
+                            showTerms="state.showTerms"
                             activeSectionId="state.activeSectionId"
                             depth="0"
                             expandedIds="state.expandedNodeIds"
@@ -203,8 +268,11 @@
                             onNavigate="(sectionId) => this.scrollToSection(sectionId)"
                             onQuizNavigate="(sectionId) => this.scrollToQuizFromSidebar(sectionId)"/>
                     </t>
-                    <div t-if="!state.loading and !state.tree.length" class="ce_empty text-muted fst-italic p-3">
-                        No resources found.
+                    <div t-if="!state.loading and !visibleTree.length" class="ce_empty text-muted fst-italic p-3">
+                        <t t-if="state.tree.length and hasActiveTermFilters">
+                            No resources match the selected Terms.
+                        </t>
+                        <t t-else="">No resources found.</t>
                     </div>
                 </div>
 

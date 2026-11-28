@@ -183,7 +183,7 @@
 
                                     <group colspan="4">
                                         <field name="update_show_in_hierarchy" nolabel="1" widget="boolean_toggle"/>
-                                        <label for="update_show_in_hierarchy" class="mb-0">Show in Hierarchy</label>
+                                        <label for="update_show_in_hierarchy" class="mb-0">Show in Subject Overview and Course Explorer</label>
                                     </group>
                                     <group colspan="8"><field name="show_in_hierarchy_value" widget="boolean_toggle" invisible="not update_show_in_hierarchy"/></group>
 

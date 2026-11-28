@@ -7,6 +7,7 @@ from urllib.parse import parse_qs, urlsplit
 from markupsafe import Markup
 from odoo import _, models, api, fields
 from odoo.exceptions import UserError
+from .aps_resource_term_override import TERM_TAG_PREFIX, is_term_tag, resolve_term_tags
 
 _logger = logging.getLogger(__name__)
 
@@ -977,6 +978,9 @@ class APSResource(models.Model):
         """Return subjects that have at least one hierarchy-visible resource."""
         resources = self.search([('show_in_hierarchy', '=', True)])
         subjects = resources.mapped('subjects')
+        student_context = self._get_hierarchy_student_context()
+        if student_context is not None:
+            subjects &= student_context['subjects']
         return [
             {
                 'id': s.id,
@@ -990,7 +994,128 @@ class APSResource(models.Model):
         ]
 
     @api.model
-    def get_hierarchy_table_data(self, subject_id=False, category_id=False):
+    def _get_hierarchy_student_context(self):
+        """Return a student's enrolled subjects and current Term override cohort."""
+        user = self.env.user
+        if (
+            not user.has_group('aps_sis.group_aps_student')
+            or user.has_group('aps_sis.group_aps_manager')
+        ):
+            return None
+
+        student = self.env['aps.student'].search([
+            ('partner_id', '=', user.partner_id.id),
+            ('active', '=', True),
+        ], limit=1)
+        if student:
+            enrollments = student.enrollment_ids.filtered(
+                lambda enrollment: (
+                    enrollment.active
+                    and enrollment.state == 'enrolled'
+                    and enrollment.class_id.active
+                )
+            )
+            subjects = enrollments.mapped('class_id.subject_id').filtered('active')
+            level_id = student.level_id.id
+        else:
+            subjects = self.env['aps.subject']
+            level_id = False
+
+        academic_year = self.env['aps.academic.year'].search([
+            ('is_current', '=', True),
+            ('active', '=', True),
+        ], limit=1)
+        return {
+            'subjects': subjects,
+            'level_id': level_id,
+            'academic_year_id': academic_year.id,
+        }
+
+    @api.model
+    def _get_hierarchy_table_subjects(self, subject_id=False, category_id=False):
+        domain = []
+        if subject_id:
+            domain = [('id', '=', subject_id)]
+        elif category_id:
+            domain = [('category_id', '=', category_id)]
+        subjects = self.env['aps.subject'].search(domain, order='name')
+        student_context = self._get_hierarchy_student_context()
+        if student_context is not None:
+            subjects &= student_context['subjects']
+        return subjects
+
+    @api.model
+    def get_hierarchy_cohorts(self, subject_id=False, category_id=False):
+        """Existing class level/year pairs, not a separate cohort registry."""
+        if self._get_hierarchy_student_context() is not None:
+            return []
+
+        subjects = self._get_hierarchy_table_subjects(subject_id, category_id)
+        visible_subjects = self.search([
+            ('show_in_hierarchy', '=', True),
+            ('subjects', 'in', subjects.ids),
+        ]).mapped('subjects') & subjects
+        classes = self.env['aps.class'].search([
+            ('active', '=', True),
+            ('subject_id', 'in', visible_subjects.ids),
+            ('subject_id.level_id', '!=', False),
+            ('subject_id.level_id.active', '=', True),
+            ('academic_year_id', '!=', False),
+            ('academic_year_id.active', '=', True),
+        ])
+        pairs = {
+            (cls.subject_id.level_id.id, cls.academic_year_id.id):
+                (cls.subject_id.level_id, cls.academic_year_id)
+            for cls in classes
+        }
+        cohorts = []
+        for (level_id, year_id), (level, year) in pairs.items():
+            cohorts.append({
+                'id': f'{level_id}:{year_id}',
+                'level_id': level_id,
+                'academic_year_id': year_id,
+                'name': f'{level.display_name} - {year.display_name}',
+                'is_current': year.is_current,
+                'year_start': fields.Date.to_string(year.start_date),
+                'level_sequence': level.sequence,
+            })
+        cohorts.sort(key=lambda c: (c['level_sequence'], c['name']))
+        cohorts.sort(key=lambda c: c['year_start'], reverse=True)
+        cohorts.sort(key=lambda c: not c['is_current'])
+        return cohorts
+
+    def _get_hierarchy_effective_tag_ids(self, level_id, academic_year_id):
+        ancestors = self
+        frontier = self
+        while frontier:
+            parent_ids = set(frontier.mapped('primary_parent_id').ids) - set(ancestors.ids)
+            frontier = self.search([('id', 'in', list(parent_ids))]) if parent_ids else self.browse()
+            ancestors |= frontier
+        overrides = self.env['aps.resource.term.override'].search([
+            ('resource_id', 'in', ancestors.ids),
+            ('level_id', '=', level_id),
+            ('academic_year_id', '=', academic_year_id),
+        ])
+        override_tags = {
+            override.resource_id.id: override.term_tag_ids.ids
+            for override in overrides
+        }
+        parent_ids = {
+            resource.id: resource.primary_parent_id.id
+            for resource in ancestors
+        }
+        effective = {}
+        for resource in self:
+            terms = resolve_term_tags(resource.id, parent_ids, override_tags)
+            effective[resource.id] = (
+                resource.tag_ids.ids if terms is None else
+                list(dict.fromkeys(resource.tag_ids.filtered(lambda tag: not is_term_tag(tag)).ids + terms))
+            )
+        return effective
+
+    @api.model
+    def get_hierarchy_table_data(self, subject_id=False, category_id=False,
+                               level_id=False, academic_year_id=False):
         """Return hierarchy data structured for HTML table rendering.
 
         Each subject group includes a tree with computed *colspan* values
@@ -1000,20 +1125,32 @@ class APSResource(models.Model):
         Args:
             subject_id: filter to a single subject (takes precedence).
             category_id: filter to all subjects in this category.
+            level_id, academic_year_id: optional selected cohort for Term highlights.
         """
-        if subject_id:
-            subjects = self.env['aps.subject'].browse(subject_id).exists()
-        elif category_id:
-            subjects = self.env['aps.subject'].search(
-                [('category_id', '=', category_id)], order='name',
-            )
-        else:
-            subjects = self.env['aps.subject'].search([], order='name')
+        student_context = self._get_hierarchy_student_context()
+        subjects = self._get_hierarchy_table_subjects(subject_id, category_id)
+        if student_context is not None:
+            level_id = student_context['level_id']
+            academic_year_id = student_context['academic_year_id']
+        elif level_id or academic_year_id:
+            if (
+                type(level_id) is not int or type(academic_year_id) is not int
+                or not any(
+                    cohort['level_id'] == level_id
+                    and cohort['academic_year_id'] == academic_year_id
+                    for cohort in self.get_hierarchy_cohorts(subject_id, category_id)
+                )
+            ):
+                raise UserError(_('Select an available year level and academic year cohort.'))
 
         all_resources = self.search([('show_in_hierarchy', '=', True)])
         all_resources.mapped('child_ids')  # prefetch
         all_resources.mapped('tag_ids')    # prefetch
         all_resources.mapped('supporting_resources_buttons')  # prefetch
+        effective_tags = (
+            all_resources._get_hierarchy_effective_tag_ids(level_id, academic_year_id)
+            if level_id and academic_year_id else {}
+        )
 
         def _build_node(resource, subject_resources, visited):
             children = (
@@ -1032,7 +1169,7 @@ class APSResource(models.Model):
                 'children': child_nodes,
                 'colspan': colspan,
                 'has_children': bool(child_nodes),
-                'tag_ids': resource.tag_ids.ids,
+                'tag_ids': effective_tags.get(resource.id, resource.tag_ids.ids),
                 'has_notes': resource.has_notes or 'no',
                 'links': resource.supporting_resources_buttons or [],
             }
@@ -1114,6 +1251,70 @@ class APSResource(models.Model):
     # ------------------------------------------------------------------
     # Course Explorer client-action data
     # ------------------------------------------------------------------
+
+    @api.model
+    def _validate_course_explorer_cohort(self, subject_id, level_id, academic_year_id):
+        if not (level_id or academic_year_id):
+            return
+        if (
+            type(level_id) is not int or type(academic_year_id) is not int
+            or not any(
+                cohort['level_id'] == level_id
+                and cohort['academic_year_id'] == academic_year_id
+                for cohort in self.get_hierarchy_cohorts()
+            )
+        ):
+            raise UserError(_('Select an available year level and academic year cohort.'))
+
+    @api.model
+    def _get_course_explorer_term_badges(self, resources, level_id=False,
+                                         academic_year_id=False):
+        effective_tag_ids = (
+            resources._get_hierarchy_effective_tag_ids(level_id, academic_year_id)
+            if level_id and academic_year_id else {}
+        )
+        tag_model = self.env['aps.resource.tags']
+        badges_by_resource = {}
+        for resource in resources:
+            tag_ids = effective_tag_ids.get(resource.id, resource.tag_ids.ids)
+            term_tags = tag_model.browse(tag_ids).filtered(
+                lambda tag: is_term_tag(tag) and tag.use_in_hierarchy
+            ).sorted(key=lambda tag: tag.name or '')
+            badges_by_resource[resource.id] = [
+                {
+                    'id': tag.id,
+                    'name': tag.name,
+                    'number': tag.name[len(TERM_TAG_PREFIX):].strip(),
+                    'color': tag.color_hex or '',
+                }
+                for tag in term_tags
+                if tag.name[len(TERM_TAG_PREFIX):].strip()
+            ]
+        return badges_by_resource
+
+    @api.model
+    def get_course_explorer_term_badges(self, subject_id=False, level_id=False,
+                                        academic_year_id=False):
+        """Return effective Term badges for the selected Course Explorer cohort."""
+        self._validate_course_explorer_cohort(subject_id, level_id, academic_year_id)
+        domain = [('show_in_hierarchy', '=', True)]
+        allowed_subjects = self._get_course_explorer_allowed_subjects()
+        if allowed_subjects is not None:
+            domain.append(('subjects', 'in', allowed_subjects.ids))
+        if subject_id:
+            domain.append(('subjects', 'in', [subject_id]))
+        resources = self.search(domain)
+        resources.mapped('tag_ids')
+        badges_by_resource = self._get_course_explorer_term_badges(
+            resources, level_id, academic_year_id,
+        )
+        return [
+            {
+                'id': resource.id,
+                'termBadges': badges_by_resource.get(resource.id, []),
+            }
+            for resource in resources
+        ]
 
     @api.model
     def _get_course_explorer_allowed_subjects(self):
@@ -1308,6 +1509,8 @@ class APSResource(models.Model):
 
         # All resources that appear in the tree
         all_resources = has_notes_res | extra_parents
+        all_resources.mapped('tag_ids')
+        term_badges_by_resource = self._get_course_explorer_term_badges(all_resources)
         course_explorer_link_children = all_resources.mapped('child_ids')
         course_explorer_link_children.mapped('tag_ids')
         course_explorer_link_children = course_explorer_link_children.filtered(
@@ -1413,6 +1616,7 @@ class APSResource(models.Model):
             return {
                 'id': resource.id,
                 'name': resource.name or '',
+                'termBadges': term_badges_by_resource.get(resource.id, []),
                 'has_notes': resource.has_notes or 'no',
                 'depth': depth,
                 'has_children': bool(child_nodes),
