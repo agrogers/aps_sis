@@ -28,6 +28,7 @@ export class StudentMatrix extends Component {
             subjectDropdownResetKey: 0,
             selectedStudentId: null,
             selectedSubjectIds: [],
+            selectedMatrixSubjectId: null,
             subjectGroupBy: "level",
             selectedCategoryKey: null,
             hiddenSubjectIds: [],
@@ -89,6 +90,7 @@ export class StudentMatrix extends Component {
         this._saveYearSelection();
         this.state.selectedClassIds = [];
         this.state.selectedStudentId = null;
+        this.state.selectedMatrixSubjectId = null;
         this.state.selectedSubjectIds = [];
         this.state.subjectDropdownResetKey += 1;
         this.state.selectedCategoryKey = null;
@@ -232,6 +234,7 @@ export class StudentMatrix extends Component {
     async _loadMatrix() {
         if (this.state.selectedClassIds.length === 0) {
             this.state.selectedStudentId = null;
+            this.state.selectedMatrixSubjectId = null;
             this.state.selectedSubjectIds = [];
             this.state.selectedCategoryKey = null;
             this.state.hiddenSubjectIds = [];
@@ -254,6 +257,7 @@ export class StudentMatrix extends Component {
             );
             this.state.students = data.students || [];
             this.state.selectedStudentId = null;
+            this.state.selectedMatrixSubjectId = null;
             this.state.selectedSubjectIds = [];
             this.state.selectedCategoryKey = null;
             this.state.hiddenSubjectIds = [];
@@ -374,6 +378,8 @@ export class StudentMatrix extends Component {
         ).filter((subject) =>
             (this.state.displayMode === "all_subjects" ||
                 this.state.selectedSubjectIds.includes(subject.id)) &&
+            (!this.state.selectedMatrixSubjectId ||
+                subject.id === this.state.selectedMatrixSubjectId) &&
             !this.state.hiddenSubjectIds.includes(subject.id)
         );
     }
@@ -472,7 +478,9 @@ export class StudentMatrix extends Component {
 
     getColumnTotal(column) {
         if (column.type === "subject") {
-            return this.getSubjectTotal(column.id);
+            return this.visibleStudents.filter((student) =>
+                this.hasCell(student.id, column.id)
+            ).length;
         }
         return this.visibleStudents.reduce(
             (total, student) => total + this.getCategorySubjectCount(student.id, column),
@@ -535,11 +543,12 @@ export class StudentMatrix extends Component {
 
     isColumnSelected(column) {
         return column.type === "subject"
-            ? this.state.selectedSubjectIds.includes(column.id)
+            ? this.state.selectedMatrixSubjectId === column.id
             : this.state.selectedCategoryKey === column.categoryKey;
     }
 
     onStudentClick(studentId) {
+        this.state.selectedMatrixSubjectId = null;
         this.state.selectedCategoryKey = null;
         this.state.selectedStudentId =
             this.state.selectedStudentId === studentId ? null : studentId;
@@ -547,6 +556,7 @@ export class StudentMatrix extends Component {
 
     onShowAllStudents() {
         this.state.selectedStudentId = null;
+        this.state.selectedMatrixSubjectId = null;
         this.state.selectedCategoryKey = null;
     }
 
@@ -561,6 +571,7 @@ export class StudentMatrix extends Component {
             ? ev.target.value
             : "selected_subjects";
         this.state.selectedCategoryKey = null;
+        this.state.selectedMatrixSubjectId = null;
         this.state.hiddenSubjectIds = [];
         this.state.hiddenCategoryKeys = [];
     }
@@ -569,22 +580,11 @@ export class StudentMatrix extends Component {
         this.state.selectedStudentId = null;
         if (column.type === "subject") {
             this.state.selectedCategoryKey = null;
-            const isOnlySelectedSubject =
-                this.state.selectedSubjectIds.length === 1 &&
-                this.state.selectedSubjectIds[0] === column.id;
-            if (this.state.displayMode === "all_subjects") {
-                this.state.displayMode = "selected_subjects";
-                this.state.selectedSubjectIds = [column.id];
-                this._saveSubjectSelection(this.state.selectedSubjectIds);
-            } else if (isOnlySelectedSubject) {
-                this.state.displayMode = "all_subjects";
-            } else {
-                this.state.selectedSubjectIds = [column.id];
-                this._saveSubjectSelection(this.state.selectedSubjectIds);
-            }
-            this.state.hiddenSubjectIds = [];
+            this.state.selectedMatrixSubjectId =
+                this.state.selectedMatrixSubjectId === column.id ? null : column.id;
             return;
         }
+        this.state.selectedMatrixSubjectId = null;
         this.state.selectedCategoryKey =
             this.state.selectedCategoryKey === column.categoryKey
                 ? null
@@ -595,6 +595,7 @@ export class StudentMatrix extends Component {
         this.state.displayMode = this.isCategoryDisplay
             ? "all_categories"
             : "all_subjects";
+        this.state.selectedMatrixSubjectId = null;
         this.state.selectedCategoryKey = null;
         this.state.hiddenSubjectIds = [];
         this.state.hiddenCategoryKeys = [];
@@ -602,6 +603,7 @@ export class StudentMatrix extends Component {
 
     onColumnTotalClick(column) {
         this.state.selectedStudentId = null;
+        this.state.selectedMatrixSubjectId = null;
         this.state.selectedCategoryKey = null;
         if (column.type === "subject") {
             if (!this.state.hiddenSubjectIds.includes(column.id)) {

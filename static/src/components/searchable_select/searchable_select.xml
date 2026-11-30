@@ -29,6 +29,7 @@
                  class="dropdown-menu show w-100 p-1 aps-searchable-select__menu"
                  t-on-scroll="rememberMenuScroll">
                 <input type="search"
+                       t-ref="search"
                        class="form-control form-control-sm mb-1"
                        t-att-placeholder="props.searchPlaceholder"
                        t-att-aria-label="props.searchPlaceholder"

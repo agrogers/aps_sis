@@ -41,8 +41,10 @@ export class SearchableSelect extends Component {
         this.state = useState({ query: "", isOpen: false });
         this.rootRef = useRef("root");
         this.menuRef = useRef("menu");
+        this.searchRef = useRef("search");
         this._menuScrollTop = 0;
         this._restoreMenuScroll = false;
+        this._focusSearchOnPatch = false;
 
         useExternalListener(document, "click", (event) => {
             if (
@@ -67,6 +69,10 @@ export class SearchableSelect extends Component {
             if (!this.dropdownIsOpen) {
                 this._restoreMenuScroll = false;
                 return;
+            }
+            if (this._focusSearchOnPatch && this.searchRef.el) {
+                this.searchRef.el.focus();
+                this._focusSearchOnPatch = false;
             }
             if (this._restoreMenuScroll && this.menuRef.el) {
                 this.menuRef.el.scrollTop = this._menuScrollTop;
@@ -103,22 +109,30 @@ export class SearchableSelect extends Component {
         return this.props.multiple ? false : this.selectedOptions[0]?.badge;
     }
 
-    get filteredOptions() {
+    get matchingOptions() {
         const query = this.state.query.trim().toLowerCase();
-        const filtered = query
+        return query
             ? this.props.options.filter((option) =>
                 String(option.label || "").toLowerCase().includes(query)
             )
             : this.props.options;
-        return filtered.map((option, index) => ({
+    }
+
+    get filteredOptions() {
+        const selected = this.matchingOptions.filter((option) => this.isSelected(option));
+        const unselected = this.matchingOptions.filter((option) => !this.isSelected(option));
+        return [
+            ...selected.map((option) => ({ ...option, showGroupHeading: false })),
+            ...unselected.map((option, index) => ({
             ...option,
-            showGroupHeading: Boolean(option.group) &&
-                (index === 0 || option.group !== filtered[index - 1].group),
-        }));
+                showGroupHeading: Boolean(option.group) &&
+                    (index === 0 || option.group !== unselected[index - 1].group),
+            })),
+        ];
     }
 
     getGroupSelectionState(group) {
-        const groupOptions = this.props.options.filter((option) => option.group === group);
+        const groupOptions = this.matchingOptions.filter((option) => option.group === group);
         const selectedCount = groupOptions.filter((option) => this.isSelected(option)).length;
         if (!selectedCount) {
             return "false";
@@ -151,7 +165,7 @@ export class SearchableSelect extends Component {
         if (!this.props.multiple) {
             return;
         }
-        const groupValues = this.props.options
+        const groupValues = this.matchingOptions
             .filter((option) => option.group === group)
             .map((option) => option.value);
         const values = Array.isArray(this.props.value) ? [...this.props.value] : [];
@@ -183,6 +197,7 @@ export class SearchableSelect extends Component {
             this.rememberMenuScroll();
         } else {
             this._restoreMenuScroll = true;
+            this._focusSearchOnPatch = true;
         }
         this.setDropdownOpen(!this.dropdownIsOpen);
     }

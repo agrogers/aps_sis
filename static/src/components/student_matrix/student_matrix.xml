@@ -106,9 +106,7 @@
                                                 type="button"
                                                 t-att-class="isColumnSelected(column) ? 'is-selected' : ''"
                                                 t-att-title="column.type === 'subject'
-                                                    ? (state.displayMode === 'selected_subjects'
-                                                        &amp;&amp; state.selectedSubjectIds.length === 1
-                                                        &amp;&amp; isColumnSelected(column)
+                                                    ? (state.selectedMatrixSubjectId === column.id
                                                         ? 'Show all subjects'
                                                         : 'Show only ' + column.label)
                                                     : (isColumnSelected(column)
