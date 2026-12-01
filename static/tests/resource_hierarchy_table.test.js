@@ -1,7 +1,8 @@
 import { expect, test } from "@odoo/hoot";
 import { queryOne, select } from "@odoo/hoot-dom";
 import { animationFrame } from "@odoo/hoot-mock";
-import { mountWithCleanup } from "@web/../tests/web_test_helpers";
+import { user } from "@web/core/user";
+import { mountWithCleanup, patchWithCleanup } from "@web/../tests/web_test_helpers";
 import { ResourceHierarchyTable } from "@aps_sis/components/resource_hierarchy_table/resource_hierarchy_table";
 
 const cohort = { id: "10:20", level_id: 10, academic_year_id: 20, name: "Year 10 - 2026/27" };
@@ -171,21 +172,33 @@ test("standalone Subject Overview enables wallpaper and uses readable dark-mode 
     const orm = {
         async call(_model, method) {
             if (method === "get_hierarchy_subjects") return [{ id: 1, name: "Dark Test" }];
-            if (method === "get_hierarchy_cohorts" || method === "get_hierarchy_tags") return [];
+            if (method === "get_hierarchy_cohorts") return [];
+            if (method === "get_hierarchy_tags") {
+                return [
+                    { id: 1, name: "Current", color_hex: "#ffdd00", color_applies_to_fill: true },
+                    { id: 2, name: "Term 1", color_hex: "#00aa00", color_applies_to_fill: true },
+                ];
+            }
             if (method === "get_hierarchy_table_data") {
                 return [{
                     subject_id: 1, subject_name: "Dark Test", total_cols: 1, max_depth: 0,
-                    roots: [{ id: 1, name: "Test Unit", children: [], colspan: 1, tag_ids: [] }],
+                    roots: [{ id: 1, name: "Test Unit", children: [], colspan: 1, tag_ids: [1, 2] }],
                 }];
             }
             throw new Error(`Unexpected RPC: ${method}`);
         },
     };
     const hadDarkMode = document.body.classList.contains("o_dark_mode");
-    const previousBodyColor = document.body.style.getPropertyValue("--body-color");
+    const previousStyles = ["--body-color", "--body-bg", "--secondary-bg"].map((property) => [
+        property,
+        document.body.style.getPropertyValue(property),
+    ]);
     const expectedColor = "rgb(240, 240, 240)";
     document.body.classList.add("o_dark_mode");
     document.body.style.setProperty("--body-color", expectedColor);
+    document.body.style.setProperty("--body-bg", "#181818");
+    document.body.style.setProperty("--secondary-bg", "#1f1f1f");
+    patchWithCleanup(user, { hasGroup: async () => false });
 
     try {
         await mountWithCleanup(ResourceHierarchyTable, {
@@ -196,15 +209,21 @@ test("standalone Subject Overview enables wallpaper and uses readable dark-mode 
 
         expect(queryOne(".rht_root").classList.contains("wallpaper")).toBe(true);
         expect(getComputedStyle(queryOne(".rht_page_title")).color).toBe(expectedColor);
-        expect(getComputedStyle(queryOne(".rht_subject_header")).color).toBe(expectedColor);
+        expect(getComputedStyle(queryOne(".rht_subject_header")).color).toBe("rgb(248, 249, 250)");
+        expect(".rht_tag_chip").toHaveCount(1);
+        expect(queryOne(".rht_tag_chip span").textContent).toBe("Term 1");
+        expect(getComputedStyle(queryOne(".rht_toolbar .form-select")).backgroundColor).toBe("rgb(31, 31, 31)");
+        expect(getComputedStyle(queryOne(".rht_toolbar")).backgroundColor).not.toBe("rgba(255, 255, 255, 0.78)");
     } finally {
         if (!hadDarkMode) {
             document.body.classList.remove("o_dark_mode");
         }
-        if (previousBodyColor) {
-            document.body.style.setProperty("--body-color", previousBodyColor);
-        } else {
-            document.body.style.removeProperty("--body-color");
+        for (const [property, value] of previousStyles) {
+            if (value) {
+                document.body.style.setProperty(property, value);
+            } else {
+                document.body.style.removeProperty(property);
+            }
         }
     }
 });

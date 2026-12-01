@@ -716,7 +716,7 @@ export class ResourceHierarchyTable extends Component {
             parts.push(`border-color: ${tag.color_hex} !important`);
         }
         if (tag.color_hex && tag.color_applies_to_fill && this.state.activeTagIds.has(tag.id)) {
-            parts.push(`background: ${this._tagStripeStyle(tag.color_hex)} !important`);
+            parts.push(`--rht-tag-chip-color: ${tag.color_hex}`);
         }
         return parts.join("; ");
     }

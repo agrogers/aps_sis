@@ -275,10 +275,6 @@
                     <field name="ai_action" invisible="1"/>
                     <field name="has_ai_feedback" invisible="1"/>
                     <field name="can_import_student_answers" invisible="1"/>
-                    <img src="/aps_sis/static/src/img/ai.png" alt="AI Feedback"
-                         invisible="not has_ai_feedback"
-                         style="width: 24px; height: 24px; margin-left: 8px;"
-                         title="This submission has AI-generated feedback"/>
                     <button name="action_open_submission_student_view" string="Student View" type="object" class="btn-secondary" />
                     <separator/>
                     <!-- <separator/> -->

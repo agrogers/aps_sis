@@ -20,7 +20,14 @@
             </div>
             <div class="col-12 col-lg-6" t-if="hasFeedback">
                 <div class="aps-ai-feedback-panel">
-                    <div class="aps-ai-feedback-panel-title">Feedback</div>
+                    <div class="aps-ai-feedback-panel-title d-flex align-items-center gap-2">
+                        <img t-if="hasAIFeedback"
+                             src="/aps_sis/static/src/img/ai.png"
+                             alt="AI Feedback"
+                             title="This submission has AI-generated feedback"
+                             style="width: 24px; height: 24px;"/>
+                        <span>Feedback</span>
+                    </div>
                     <div class="aps-ai-feedback-body">
                         <t t-if="hasStructuredItems">
                             <div class="aps-ai-feedback-list">

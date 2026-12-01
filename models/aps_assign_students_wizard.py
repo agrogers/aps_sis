@@ -109,7 +109,15 @@ class APSAssignStudentsWizardLine(models.TransientModel):
     wizard_id = fields.Many2one('aps.assign.students.wizard', required=True)
     type_icon = fields.Binary(related='resource_id.type_icon', string='Icon', readonly=True)    
     resource_id = fields.Many2one('aps.resources', string='Resource', required=True)
-    display_name = fields.Char(string='Resource', compute='_compute_display_name', store=False)
+    display_name = fields.Char(string='Name', compute='_compute_display_name', store=False)
+    due_status = fields.Selection(
+        selection=lambda self: self.env['aps.resource.submission']._fields['due_status']._description_selection(self.env),
+        string='Due Status',
+        compute='_compute_due_status',
+        store=True,
+        readonly=False,
+        help='Defaults to the form Due Status. Override it for this resource, or choose Automatic for date- and tag-based calculation.',
+    )
     description = fields.Text(string='Description', related='resource_id.description', readonly=True)
     has_question = fields.Selection(related='resource_id.has_question', readonly=True)
     has_answer = fields.Selection(related='resource_id.has_answer', readonly=True)
@@ -122,10 +130,15 @@ class APSAssignStudentsWizardLine(models.TransientModel):
     parent_resource_id = fields.Many2one('aps.resources', string='Resource', required=False)
     submission_order = fields.Integer(string='Submission Order')
 
-    @api.depends('resource_id')
+    @api.depends('resource_id.name')
     def _compute_display_name(self):
         for rec in self:
-            rec.display_name = rec.resource_id.display_name if rec.resource_id else ''
+            rec.display_name = rec.resource_id.name or ''
+
+    @api.depends('wizard_id.due_status')
+    def _compute_due_status(self):
+        for line in self:
+            line.due_status = line.wizard_id.due_status
 
 class APSAssignStudentsWizard(models.TransientModel):
     _name = 'aps.assign.students.wizard'
@@ -138,6 +151,15 @@ class APSAssignStudentsWizard(models.TransientModel):
         string='Time Assigned',
         help='The specific time when this submission should become active as a decimal (e.g., 14.5 = 14:30). If not set, the submission becomes active at midnight on the assigned date.')
     date_due = fields.Date(string='Due Date', required=True)
+    due_status = fields.Selection(
+        selection=lambda self: self.env['aps.resource.submission']._fields['due_status']._description_selection(self.env),
+        string='Due Status',
+        help=(
+            'Default initial due status for every resource and student. Changing it resets the resource rows, '
+            'which can then be overridden individually. Leave blank for automatic calculation. '
+            'Changes to submission dates, state, or resource tags can recalculate the status.'
+        ),
+    )
     student_ids = fields.Many2many('res.partner', string='Students', domain=[('is_student', '=', True)], required=False)
     student_line_ids = fields.One2many('aps.assign.students.wizard.student.line', 'wizard_id', string='Students')
     assigned_by = fields.Many2one('aps.teacher', string='Assigned By', default=lambda self: self._default_assigned_by())
@@ -212,7 +234,8 @@ class APSAssignStudentsWizard(models.TransientModel):
             skip_fields = {
                 'id', 'display_name', 'name', 'affected_resource_line_ids',
                 'student_ids', 'submission_label', 'submission_order', 'assigned_by',
-                'resource_id', 'warning_message', 'can_assign', 'parent_question', 'parent_answer', 'time_assigned',
+                'resource_id', 'warning_message', 'can_assign', 'parent_question',
+                'parent_answer', 'time_assigned', 'due_status',
             }
             for fname in self._fields:
                 if fname in skip_fields:
@@ -562,5 +585,15 @@ class APSAssignStudentsWizard(models.TransientModel):
             # ancestor within the same label group). Parent submissions were
             # created in the same batch, so a post-create pass is required.
             created_submissions._link_created_parent_submissions()
+            status_groups = created_submissions.grouped(
+                lambda submission: selected_lines[submission.resource_id.id].due_status
+            )
+            if any(status_groups):
+                # Settle the computed values before applying the explicit status.
+                created_submissions.flush_recordset(['due_status'])
+                for due_status, submissions in status_groups.items():
+                    if due_status:
+                        submissions.write({'due_status': due_status})
+                created_submissions.mapped('task_id')._update_state_from_submissions()
             
         return {'type': 'ir.actions.act_window_close'}

@@ -2,7 +2,9 @@
 <templates xml:space="preserve">
 
     <t t-name="aps_sis.CourseExplorerAssessmentPreviewDialog">
-        <Dialog title="props.assessmentName" size="'xl'">
+        <Dialog
+            title="'Previewing [' + (props.assessmentName || 'assessment') + '], choose \'Continue\' to attempt this question'"
+            size="'xl'">
             <t t-if="state.loading">
                 <div class="d-flex justify-content-center align-items-center p-5">
                     <div class="spinner-border text-primary" role="status">
@@ -514,7 +516,7 @@
                                 <div class="ce_quiz_box_header ce_assessment_header">
                                     <div class="ce_assessment_header_title">
                                         <i class="fa fa-question-circle me-1"/>
-                                        <span>Assessment Results</span>
+                                        <span>Questions</span>
                                     </div>
                                     <span class="ce_assessment_summary">
                                         <t t-esc="section.assessmentRows.length"/> items |

@@ -42,9 +42,13 @@ Year** and select any number of existing resource tags whose names start with
 `Term `. The academic year defaults to the current year. An empty Term Tags
 selection deliberately suppresses Term highlighting for that cohort.
 
-Teachers use the **Cohort** dropdown to choose a level/year pair from active
-classes for the selected subject(s). Current-year cohorts appear first.
-**Default Terms** displays the original resource tags.
+Teachers use the **Cohort** dropdown to choose an active level/year pair
+configured by a Term Override on a hierarchy-visible resource in the current
+view. Overrides inherited through **Display Parent** also contribute choices.
+Subject Overview scopes choices to its selected subject/category (or all
+visible subjects when none is selected); Course Explorer scopes them to its
+selected subject. Current-year cohorts appear first. **Default Terms** displays
+the original resource tags.
 
 Students do not choose a cohort. Their subject list is limited to subjects in
 their active enrolments, and Term overrides are resolved automatically using
@@ -56,9 +60,8 @@ tags. If no override exists, the resource's defaults apply. Delete an override
 row to restore inheritance/defaults. Other tag highlights and all stored
 resource tags remain unchanged. Course Explorer starts with default Term tags;
 teachers can use its cohort filter to apply the same overrides as Subject
-Overview. Its cohort choices use the shared options across hierarchy-visible
-subjects, so filtering the course content to one subject does not hide cohorts
-needed for cross-level Term overrides. The embedded Subject Overview has been
+Overview. Both views use the same cohort choices for the resources in their
+current scope. The embedded Subject Overview has been
 removed from Teacher Dashboard. Course Explorer's eight Term buttons filter
 the sidebar tree; selected Terms are filled with their configured tag colors,
 and matching ancestors remain visible to preserve the hierarchy. The **Show
@@ -294,6 +297,18 @@ One APSResourceTask record created per student
         ↓
 Student sees task on their dashboard
 ```
+
+The optional **Due Status** defaults the initial status for every resource row,
+including the root and its descendants. Each row in **Affected Resources** can
+override this status for that resource's submissions to all selected students.
+Changing the form's Due Status resets all row statuses to the new default.
+Choose **Automatic** on any row for the usual date- and tag-based calculation,
+even when the form default is set. Later changes to submission dates, state,
+or resource tags can recalculate the status.
+
+Affected Resources shows each resource's short **Name**, rather than its full
+hierarchy path. **URL** and **Resource Links** are hidden by default and can be
+enabled from the optional-column menu.
 
 ### 2. Submission Lifecycle
 

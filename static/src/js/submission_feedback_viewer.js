@@ -255,6 +255,10 @@ export class SubmissionFeedbackViewer extends Component {
         return text.length > 0;
     }
 
+    get hasAIFeedback() {
+        return !!this.props.record.data.has_ai_feedback;
+    }
+
     get answerMarkup() {
         if (this.isTargeted && this.answerChunkedHtml) {
             const answerField = this.props.answerField || "answer";

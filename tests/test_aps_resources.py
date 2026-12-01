@@ -174,44 +174,97 @@ class TestAPSResource(TransactionCase):
         ):
             self.assertIsNone(resolve_term_tags(1, {1: 2, 2: 1}, {}))
 
-    def test_subject_overview_cohorts_follow_subject_classes(self):
-        subject, level, year, other_year, _tags, _parent, _child = self._make_subject_overview_fixture()
+    def test_hierarchy_cohorts_follow_visible_resource_overrides(self):
+        subject, level, year, other_year, _tags, parent, child = (
+            self._make_subject_overview_fixture()
+        )
         resources = self.env['aps.resources']
+        category = self.env['aps.subject.category'].create({
+            'name': 'Override Cohort Scope',
+        })
+        subject.category_id = category.id
+        classes = self.env['aps.class'].search([('subject_id', '=', subject.id)])
+        self.assertTrue(classes)
+        self.assertEqual(resources.get_hierarchy_cohorts(subject.id), [])
+
+        classes.active = False
+        overrides = self.env['aps.resource.term.override']
+        overrides.create([
+            {
+                'resource_id': parent.id,
+                'level_id': level.id,
+                'academic_year_id': year.id,
+            },
+            {
+                'resource_id': child.id,
+                'level_id': level.id,
+                'academic_year_id': other_year.id,
+            },
+        ])
+        parent.show_in_hierarchy = False
+
         cohorts = resources.get_hierarchy_cohorts(subject.id)
         self.assertEqual(
             [(c['level_id'], c['academic_year_id']) for c in cohorts],
             [(level.id, year.id), (level.id, other_year.id)],
         )
-        self.env['aps.class'].create({
-            'subject_id': subject.id, 'academic_year_id': year.id, 'identifier': 'B',
-            'name': subject.name + ' B',
+
+        other_level = self.env['aps.level'].create({'name': 'Other Cohort Level'})
+        other_subject = self.env['aps.subject'].create({
+            'name': 'Other Cohort Subject', 'level_id': other_level.id,
+            'category_id': category.id,
         })
-        self.assertEqual(resources.get_hierarchy_cohorts(subject.id), cohorts)
-        self.env['aps.class'].search([
-            ('subject_id', '=', subject.id), ('academic_year_id', '=', other_year.id),
-        ]).active = False
-        self.assertEqual(len(resources.get_hierarchy_cohorts(subject.id)), 1)
+        other_resource = resources.create({
+            'name': 'Other Subject Resource',
+            'show_in_hierarchy': True,
+            'subjects': [(6, 0, other_subject.ids)],
+        })
+        overrides.create({
+            'resource_id': other_resource.id,
+            'level_id': other_level.id,
+            'academic_year_id': year.id,
+        })
+        self.assertEqual(
+            [
+                (c['level_id'], c['academic_year_id'])
+                for c in resources.get_hierarchy_cohorts(category_id=category.id)
+            ],
+            [(other_level.id, year.id), (level.id, year.id), (level.id, other_year.id)],
+        )
+
+        data = resources.get_hierarchy_table_data(
+            subject.id, level_id=level.id, academic_year_id=year.id,
+        )
+        self.assertTrue(data)
         with self.assertRaises(UserError):
             resources.get_hierarchy_table_data(
-                subject.id, level_id=level.id, academic_year_id=other_year.id,
+                subject.id, level_id=other_level.id, academic_year_id=year.id,
             )
         with self.assertRaises(UserError):
             resources.get_hierarchy_table_data(subject.id, level_id=level.id)
-        unrelated = self.env['aps.subject'].create({'name': 'No Overview Classes'})
+        unrelated = self.env['aps.subject'].create({'name': 'No Override Subject'})
         self.assertEqual(resources.get_hierarchy_cohorts(unrelated.id), [])
 
-    def test_course_explorer_accepts_shared_cohort_for_selected_subject(self):
-        _subject, level, year, _other_year, _tags, _parent, _child = (
+    def test_course_explorer_cohort_validation_uses_selected_subject_overrides(self):
+        subject, level, year, _other_year, _tags, parent, _child = (
             self._make_subject_overview_fixture()
         )
-        other_subject = self.env['aps.subject'].create({
-            'name': 'Cross-Level Course Explorer Subject',
+        self.env['aps.resource.term.override'].create({
+            'resource_id': parent.id,
+            'level_id': level.id,
+            'academic_year_id': year.id,
         })
-        self.assertIsNone(
-            self.env['aps.resources']._validate_course_explorer_cohort(
+        other_subject = self.env['aps.subject'].create({
+            'name': 'Other Course Explorer Subject',
+        })
+        resources = self.env['aps.resources']
+        self.assertIsNone(resources._validate_course_explorer_cohort(
+            subject.id, level.id, year.id,
+        ))
+        with self.assertRaises(UserError):
+            resources._validate_course_explorer_cohort(
                 other_subject.id, level.id, year.id,
             )
-        )
 
     def test_subject_overview_student_uses_enrolled_subjects_and_current_cohort(self):
         subject, subject_level, year, other_year, tags, parent, _child = (

@@ -8,7 +8,7 @@ from lxml import html
 
 from odoo import fields
 from odoo.exceptions import AccessError
-from odoo.tests.common import TransactionCase
+from odoo.tests import Form, TransactionCase
 from odoo.addons.aps_sis.models.submissions.model import sentinel_zero
 
 
@@ -332,6 +332,272 @@ class TestAPSResourceSubmissionAutoScore(TransactionCase):
         ])
         self.assertEqual(len(assigned), 2)
         self.assertEqual(set(assigned.mapped('exam_condition')), {'yes_release_scores'})
+
+    def test_assignment_due_status_applies_to_selected_resource_tree(self):
+        grandchild = self.env['aps.resources'].create({
+            'name': 'Q1a.i',
+            'parent_ids': [(6, 0, [self.child_resource_a.id])],
+            'primary_parent_id': self.child_resource_a.id,
+        })
+        second_student = self.env['res.partner'].create({
+            'name': 'Second Due Status Student',
+            'is_student': True,
+        })
+        self.parent_submission.write({
+            'date_due': fields.Date.add(fields.Date.today(), days=-1),
+        })
+        self.assertEqual(self.parent_submission.due_status, 'late')
+
+        label = 'Locked resource tree'
+        wizard = self.env['aps.assign.students.wizard'].with_context(
+            default_date_assigned=False
+        ).create({
+            'resource_id': self.parent_resource.id,
+            'custom_submission_name': label,
+            'submission_label': label,
+            'date_assigned': fields.Date.add(fields.Date.today(), days=-1),
+            'date_due': fields.Date.add(fields.Date.today(), days=7),
+            'due_status': 'locked',
+            'assigned_by': False,
+            'notify_student': False,
+            'student_line_ids': [
+                (0, 0, {'student_id': self.student.id}),
+                (0, 0, {'student_id': second_student.id}),
+            ],
+            'affected_resource_line_ids': [
+                (0, 0, {'resource_id': self.parent_resource.id, 'selected': True}),
+                (0, 0, {'resource_id': self.child_resource_a.id, 'selected': True}),
+                (0, 0, {'resource_id': grandchild.id, 'selected': True}),
+                (0, 0, {'resource_id': self.child_resource_b.id, 'selected': False}),
+            ],
+        })
+
+        wizard.action_assign_students()
+
+        submissions = self.env['aps.resource.submission'].search([
+            ('submission_label', '=', label),
+        ])
+        self.assertEqual(len(submissions), 6)
+        self.assertEqual(
+            set(submissions.mapped('resource_id').ids),
+            {self.parent_resource.id, self.child_resource_a.id, grandchild.id},
+        )
+        self.assertEqual(
+            set(submissions.mapped('student_id').ids),
+            {self.student.id, second_student.id},
+        )
+        submissions.flush_recordset(['due_status'])
+        submissions.invalidate_recordset(['due_status'])
+        self.assertEqual(set(submissions.mapped('due_status')), {'locked'})
+
+        submissions.write({'submission_active': True})
+        student_user = self._create_student_user()
+        for submission in submissions.filtered(lambda sub: sub.student_id == self.student):
+            with self.assertRaisesRegex(AccessError, 'locked'):
+                submission.with_user(student_user).write({'answer': 'Not allowed'})
+
+    def test_assignment_line_due_status_defaults_and_form_overrides(self):
+        wizard = self.env['aps.assign.students.wizard'].create({
+            'resource_id': self.parent_resource.id,
+            'date_assigned': fields.Date.today(),
+            'date_due': fields.Date.add(fields.Date.today(), days=7),
+            'due_status': 'locked',
+        })
+        wizard._onchange_resource_id()
+        wizard_form = Form(wizard)
+        self.assertEqual(len(wizard_form.affected_resource_line_ids), 4)
+        for index in range(4):
+            with wizard_form.affected_resource_line_ids.edit(index) as line_form:
+                self.assertEqual(line_form.due_status, 'locked')
+                self.assertEqual(line_form.display_name, line_form.resource_id.name)
+        with wizard_form.affected_resource_line_ids.edit(1) as line_form:
+            line_form.due_status = 'late'
+        with wizard_form.affected_resource_line_ids.edit(2) as line_form:
+            line_form.due_status = False
+
+        wizard = wizard_form.save()
+        lines = wizard.affected_resource_line_ids
+        lines.flush_recordset(['due_status'])
+        lines.invalidate_recordset(['due_status'])
+        self.assertEqual(lines.mapped('due_status'), ['locked', 'late', False, 'locked'])
+
+        with Form(wizard) as wizard_form:
+            wizard_form.due_status = 'early'
+            for index in range(4):
+                with wizard_form.affected_resource_line_ids.edit(index) as line_form:
+                    self.assertEqual(line_form.due_status, 'early')
+        self.assertEqual(set(lines.mapped('due_status')), {'early'})
+
+    def test_assignment_resource_list_column_defaults(self):
+        arch = self.env['aps.assign.students.wizard'].get_view(
+            view_id=self.env.ref('aps_sis.view_aps_assign_students_wizard').id,
+            view_type='form',
+        )['arch']
+        resource_list = html.fromstring(arch).xpath(
+            "//field[@name='affected_resource_line_ids']/list"
+        )[0]
+        columns = {column.get('name'): column for column in resource_list}
+        self.assertEqual(columns['display_name'].get('optional'), 'show')
+        self.assertEqual(columns['due_status'].get('optional'), 'show')
+        for field_name in ('url', 'supporting_resources_buttons'):
+            self.assertEqual(columns[field_name].get('optional'), 'hide')
+            self.assertFalse(columns[field_name].get('invisible'))
+            self.assertFalse(columns[field_name].get('column_invisible'))
+
+    def test_assignment_uses_each_resource_line_due_status(self):
+        second_student = self.env['res.partner'].create({
+            'name': 'Second Per-Resource Status Student',
+            'is_student': True,
+        })
+        label = 'Per-resource due statuses'
+        wizard = self.env['aps.assign.students.wizard'].create({
+            'resource_id': self.parent_resource.id,
+            'custom_submission_name': label,
+            'submission_label': label,
+            'date_assigned': fields.Date.today(),
+            'date_due': fields.Date.add(fields.Date.today(), days=7),
+            'due_status': 'locked',
+            'assigned_by': False,
+            'notify_student': False,
+            'student_line_ids': [
+                (0, 0, {'student_id': self.student.id}),
+                (0, 0, {'student_id': second_student.id}),
+            ],
+            'affected_resource_line_ids': [
+                (0, 0, {'resource_id': self.parent_resource.id, 'selected': True}),
+                (0, 0, {
+                    'resource_id': self.child_resource_a.id,
+                    'selected': True,
+                    'due_status': 'late',
+                }),
+                (0, 0, {
+                    'resource_id': self.child_resource_b.id,
+                    'selected': True,
+                    'due_status': False,
+                }),
+                (0, 0, {
+                    'resource_id': self.child_resource_c.id,
+                    'selected': False,
+                    'due_status': 'early',
+                }),
+            ],
+        })
+
+        wizard.action_assign_students()
+
+        submissions = self.env['aps.resource.submission'].search([
+            ('submission_label', '=', label),
+        ])
+        self.assertEqual(len(submissions), 6)
+        submissions.flush_recordset(['due_status'])
+        submissions.invalidate_recordset(['due_status'])
+        expected_statuses = {
+            self.parent_resource.id: 'locked',
+            self.child_resource_a.id: 'late',
+            self.child_resource_b.id: False,
+        }
+        for student in self.student | second_student:
+            student_submissions = submissions.filtered(lambda sub: sub.student_id == student)
+            self.assertEqual(
+                {sub.resource_id.id: sub.due_status for sub in student_submissions},
+                expected_statuses,
+            )
+        self.assertEqual(
+            set(submissions.filtered(
+                lambda sub: sub.resource_id == self.child_resource_a
+            ).mapped('task_id.state')),
+            {'overdue'},
+        )
+
+    def test_assignment_due_status_updates_task_state(self):
+        teacher = self.env['res.users'].with_context(no_reset_password=True).create({
+            'name': 'Due Status Teacher',
+            'login': f'test_due_status_teacher_{self.student.id}',
+            'groups_id': [(6, 0, [
+                self.env.ref('base.group_user').id,
+                self.env.ref('aps_sis.group_aps_teacher').id,
+            ])],
+        })
+        resources = self.env['aps.resources'].with_user(teacher)
+        parent = resources.create({'name': 'Teacher Due Status Parent'})
+        child = resources.create({
+            'name': 'Teacher Due Status Child',
+            'parent_ids': [(6, 0, parent.ids)],
+            'primary_parent_id': parent.id,
+        })
+        label = 'Explicitly late resources'
+        wizard = self.env['aps.assign.students.wizard'].with_user(teacher).create({
+            'resource_id': parent.id,
+            'custom_submission_name': label,
+            'submission_label': label,
+            'date_assigned': fields.Date.today(),
+            'date_due': fields.Date.add(fields.Date.today(), days=7),
+            'due_status': 'late',
+            'assigned_by': False,
+            'notify_student': False,
+            'student_line_ids': [(0, 0, {'student_id': self.student.id})],
+            'affected_resource_line_ids': [
+                (0, 0, {'resource_id': parent.id, 'selected': True}),
+                (0, 0, {'resource_id': child.id, 'selected': True}),
+            ],
+        })
+
+        wizard.action_assign_students()
+
+        submissions = self.env['aps.resource.submission'].search([
+            ('submission_label', '=', label),
+        ])
+        self.assertEqual(len(submissions), 2)
+        self.assertEqual(set(submissions.mapped('resource_id').ids), {parent.id, child.id})
+        self.assertEqual(set(submissions.mapped('due_status')), {'late'})
+        self.assertEqual(set(submissions.mapped('task_id.state')), {'overdue'})
+
+        submissions.with_user(teacher).write({
+            'date_due': fields.Date.add(fields.Date.today(), days=8),
+        })
+        self.assertFalse(any(submissions.mapped('due_status')))
+
+    def test_assignment_without_due_status_keeps_automatic_calculation(self):
+        tag = self.env['aps.resource.tags'].create({'name': 'State: Locked'})
+        self.parent_resource.write({'tag_ids': [(4, tag.id)]})
+        label = 'Automatically calculated status'
+        wizard_model = self.env['aps.assign.students.wizard']
+        wizard = wizard_model.with_context(default_date_assigned=False).new({
+            'resource_id': self.parent_resource.id,
+            'custom_submission_name': label,
+            'submission_label': label,
+            'date_due': fields.Date.add(fields.Date.today(), days=-1),
+            'assigned_by': False,
+            'notify_student': False,
+            'student_line_ids': [(0, 0, {'student_id': self.student.id})],
+            'affected_resource_line_ids': [
+                (0, 0, {'resource_id': self.parent_resource.id, 'selected': True}),
+                (0, 0, {'resource_id': self.child_resource_a.id, 'selected': True}),
+            ],
+        })
+        self.assertFalse(wizard.due_status)
+        arch = wizard_model.get_view(
+            view_id=self.env.ref('aps_sis.view_aps_assign_students_wizard').id,
+            view_type='form',
+        )['arch']
+        self.assertTrue(html.fromstring(arch).xpath(
+            "//field[@name='date_due']/following-sibling::field[@name='due_status']"
+        ))
+        self.assertEqual(
+            wizard_model.fields_get(['due_status'])['due_status']['selection'],
+            self.env['aps.resource.submission'].fields_get(['due_status'])['due_status']['selection'],
+        )
+
+        wizard.action_assign_students()
+
+        submissions = self.env['aps.resource.submission'].search([
+            ('submission_label', '=', label),
+        ])
+        self.assertEqual(len(submissions), 2)
+        self.assertEqual(
+            {sub.resource_id.id: sub.due_status for sub in submissions},
+            {self.parent_resource.id: 'locked', self.child_resource_a.id: 'late'},
+        )
 
     def test_assignment_batches_follower_subscriptions_by_student(self):
         second_student = self.env['res.partner'].create({

@@ -80,16 +80,23 @@ export class PastPaperProgress extends Component {
     }
 
     get visiblePapers() {
-        let papers = this.state.papers;
+        let papers = [...this.state.papers];
         if (this.state.paperFilter === "attempted") {
             papers = papers.filter((paper) => paper.has_attempts);
         } else if (this.state.paperFilter === "new") {
             papers = papers.filter((paper) => !paper.has_attempts);
         }
         const searchText = this.state.searchText.trim().toLowerCase();
-        return searchText
-            ? papers.filter((paper) => (paper.name || "").toLowerCase().includes(searchText))
-            : papers;
+        if (searchText) {
+            papers = papers.filter((paper) => (paper.name || "").toLowerCase().includes(searchText));
+        }
+        return papers.sort((paperA, paperB) => (
+            paperA.name || ""
+        ).localeCompare(
+            paperB.name || "",
+            undefined,
+            { numeric: true, sensitivity: "base" },
+        ));
     }
 
     get activePaper() {
@@ -328,9 +335,14 @@ export class PastPaperProgress extends Component {
         const green = Number.parseInt(color.slice(2, 4), 16);
         const blue = Number.parseInt(color.slice(4, 6), 16);
         const opacity = Math.max(0, Math.min(attempts * 0.1, 1));
-        const displayedRed = Math.round(255 + (red - 255) * opacity);
-        const displayedGreen = Math.round(255 + (green - 255) * opacity);
-        const displayedBlue = Math.round(255 + (blue - 255) * opacity);
+        const backgroundRgb = getComputedStyle(document.body).backgroundColor.match(/[\d.]+/g)
+            || [255, 255, 255];
+        const [backgroundRed, backgroundGreen, backgroundBlue] = backgroundRgb
+            .slice(0, 3)
+            .map(Number);
+        const displayedRed = Math.round(backgroundRed + (red - backgroundRed) * opacity);
+        const displayedGreen = Math.round(backgroundGreen + (green - backgroundGreen) * opacity);
+        const displayedBlue = Math.round(backgroundBlue + (blue - backgroundBlue) * opacity);
         const displayedLuminance = (
             displayedRed * 0.299
             + displayedGreen * 0.587
@@ -339,7 +351,7 @@ export class PastPaperProgress extends Component {
         const borderWidth = question.has_children ? 2 : 1;
         return [
             `--attempt-fill: rgba(${red}, ${green}, ${blue}, ${opacity})`,
-            `--attempt-text: ${displayedLuminance < 128 ? "#fff" : "#212529"}`,
+            `--attempt-text: ${displayedLuminance < 128 ? "#dee2e6" : "#212529"}`,
             `border: ${borderWidth}px solid ${borderColor}`,
         ].join(";");
     }
@@ -371,8 +383,10 @@ export class PastPaperProgress extends Component {
     }
 
     paperStyle(paper) {
-        const gray = Number(paper.completed_paper_attempts) > 0 ? 204 : 255;
-        return `--paper-progress-color: rgb(${gray}, ${gray}, ${gray})`;
+        const progressColor = Number(paper.completed_paper_attempts) > 0
+            ? "color-mix(in srgb, var(--body-bg, #fff) 82%, var(--body-color, #212529))"
+            : "var(--body-bg, #fff)";
+        return `--paper-progress-color: ${progressColor}`;
     }
 }
 

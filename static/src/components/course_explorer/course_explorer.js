@@ -806,7 +806,7 @@ export class CourseExplorer extends Component {
         const cohorts = await this.orm.call(
             "aps.resources",
             "get_hierarchy_cohorts",
-            [],
+            [subjectId],
         );
         if (
             requestId !== this._loadCohortsRequestId

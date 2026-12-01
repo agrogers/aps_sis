@@ -25,10 +25,12 @@
 
                 <!-- Tag overlays -->
                 <t t-if="state.hierarchyTags.length">
-                    <div class="d-flex align-items-center gap-2 flex-wrap">
+                    <div t-if="state.hierarchyTags.some(tag =&gt; tag.name !== 'Current')"
+                         class="d-flex align-items-center gap-2 flex-wrap">
                         <span class="fw-semibold text-muted small">Tags:</span>
                         <t t-foreach="state.hierarchyTags" t-as="tag" t-key="tag.id">
                             <label class="rht_tag_chip d-inline-flex align-items-center gap-1 px-2 py-1 rounded-pill border small"
+                                   t-if="tag.name !== 'Current'"
                                    t-att-class="isTagActive(tag.id) ? 'rht_tag_active' : ''"
                                    t-att-style="getTagChipStyle(tag)">
                                 <input type="checkbox"

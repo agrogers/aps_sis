@@ -17,6 +17,41 @@ body.aui-wallpaper-active .rht_root.wallpaper .rht_toolbar {
     background-color: rgba(var(--bs-body-bg-rgb, 255, 255, 255), 0.78) !important;
 }
 
+:is(
+    .o_web_client.o_dark,
+    .o_web_client.o_dark_mode,
+    .o_web_client[data-color-scheme="dark"],
+    .o_web_client[data-theme="dark"],
+    .o_web_client[data-theme="dark-mode"],
+    .o_web_client[data-bs-theme="dark"],
+    .o_web_client.theme-dark,
+    body.o_dark,
+    body.o_dark_mode,
+    body[data-color-scheme="dark"],
+    body[data-theme="dark"],
+    body[data-theme="dark-mode"],
+    body[data-bs-theme="dark"],
+    body.theme-dark,
+    html.o_dark,
+    html.o_dark_mode,
+    html[data-color-scheme="dark"],
+    html[data-theme="dark"]
+) .rht_root.wallpaper .rht_toolbar {
+    background-color: color-mix(in srgb, var(--body-bg, #181818) 82%, transparent) !important;
+}
+
+@media (prefers-color-scheme: dark) {
+    body.aui-wallpaper-active .rht_root.wallpaper .rht_toolbar.rht_toolbar {
+        background-color: color-mix(in srgb, var(--body-bg, #181818) 82%, transparent) !important;
+    }
+}
+
+.rht_toolbar .form-select {
+    color: var(--body-color, #212529);
+    background-color: var(--secondary-bg, var(--body-bg, #fff));
+    border-color: var(--border-color, #dee2e6);
+}
+
 /* ── Embedded mode (inside dashboard) ──────────────────────── */
 .rht_embedded .rht_scroll_container {
     overflow-x: auto !important; /* override Bootstrap's overflow-auto !important */
@@ -87,6 +122,30 @@ body.aui-wallpaper-active .rht_root.wallpaper .rht_toolbar {
     html[data-bs-theme="dark"]
 ) :is(.rht_root .rht_page_title, .rht_root .rht_subject_header) {
     color: var(--body-color, #f8f9fa) !important;
+}
+
+:is(
+    .o_web_client.o_dark,
+    .o_web_client.o_dark_mode,
+    .o_web_client[data-bs-theme="dark"],
+    body.o_dark,
+    body.o_dark_mode,
+    body[data-bs-theme="dark"],
+    html.o_dark,
+    html.o_dark_mode,
+    html[data-bs-theme="dark"]
+) .rht_root .rht_subject_header {
+    color: #f8f9fa !important;
+}
+
+@media (prefers-color-scheme: dark) {
+    .rht_root .rht_page_title {
+        color: var(--body-color, #f8f9fa) !important;
+    }
+
+    .rht_root .rht_subject_header {
+        color: #f8f9fa !important;
+    }
 }
 
 .rht_subject_icon {
@@ -287,7 +346,8 @@ body.aui-wallpaper-active .rht_root.wallpaper .rht_toolbar {
     cursor: pointer;
     user-select: none;
     transition: background 0.15s, box-shadow 0.15s;
-    background: #fff;
+    background: var(--secondary-bg, var(--body-bg, #fff));
+    color: var(--body-color, #212529);
 }
 
 .rht_tag_chip:hover {
@@ -295,8 +355,18 @@ body.aui-wallpaper-active .rht_root.wallpaper .rht_toolbar {
 }
 
 .rht_tag_chip.rht_tag_active {
-    background: #f0f0f0; /* overridden by inline stripe when color_applies_to_fill */
+    background: #f0f0f0;
     font-weight: 600;
+}
+
+.rht_tag_chip.rht_tag_active[style*="--rht-tag-chip-color"] {
+    background: repeating-linear-gradient(
+        45deg,
+        color-mix(in srgb, var(--rht-tag-chip-color) 25%, var(--body-bg, #fff)),
+        color-mix(in srgb, var(--rht-tag-chip-color) 25%, var(--body-bg, #fff)) 6px,
+        color-mix(in srgb, var(--rht-tag-chip-color) 15%, var(--body-bg, #fff)) 6px,
+        color-mix(in srgb, var(--rht-tag-chip-color) 15%, var(--body-bg, #fff)) 12px
+    );
 }
 
 .rht_tag_chip .form-check-input {

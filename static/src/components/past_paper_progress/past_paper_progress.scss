@@ -50,7 +50,7 @@
     overflow: visible;
     cursor: pointer;
     color: var(--body-color, #212529);
-    background-color: #fff;
+    background-color: var(--body-bg, #fff);
     background-image: none;
     border: 1px solid var(--border-color, #dee2e6);
     border-radius: 0.5rem;
@@ -98,7 +98,7 @@
     height: 2rem;
     padding: 0.15rem;
     object-fit: contain;
-    background: rgba(255, 255, 255, 0.92);
+    background: var(--body-bg, rgba(255, 255, 255, 0.92));
     border-radius: 0.25rem;
 }
 
@@ -111,7 +111,7 @@
     align-items: center;
     min-height: 2rem;
     padding: 0.25rem 0.5rem;
-    background: rgba(255, 255, 255, 0.92);
+    background: var(--body-bg, rgba(255, 255, 255, 0.92));
     border-radius: 0.25rem;
 
     .o_pie_info {
@@ -132,8 +132,9 @@
 }
 
 .o_aps_past_paper_progress__no-score {
-    color: #6c757d;
+    color: var(--body-color, #6c757d);
     font-size: 0.75rem;
+    opacity: 0.8;
 }
 
 .o_aps_past_paper_progress__heatmap {
@@ -166,7 +167,7 @@
     align-items: center;
     justify-content: center;
     padding: 0;
-    color: var(--attempt-text, #212529);
+    color: var(--attempt-text, var(--body-color, #212529));
     font-size: 0.65rem;
     line-height: 1;
     background-color: var(--attempt-fill, #fff);
@@ -186,10 +187,10 @@
     max-height: 50vh;
     overflow: auto;
     padding: 0.75rem;
-    color: #212529;
+    color: var(--body-color, #212529);
     white-space: normal;
-    background: #fff;
-    border: 1px solid #adb5bd;
+    background: var(--body-bg, #fff);
+    border: 1px solid var(--border-color, #adb5bd);
     border-radius: 0.35rem;
     box-shadow: 0 0.25rem 0.75rem rgba(0, 0, 0, 0.2);
     pointer-events: none;
@@ -219,7 +220,7 @@
 
 .o_aps_past_paper_progress__card-body {
     padding: 0.75rem;
-    background-color: var(--paper-progress-color, #fff);
+    background-color: var(--paper-progress-color, var(--body-bg, #fff));
     border-radius: 0 0 0.5rem 0.5rem;
 
     .text-muted {
@@ -255,7 +256,7 @@
     font-size: 1.5em;
     line-height: 1;
     white-space: nowrap;
-    background: rgba(255, 255, 255, 0.92);
+    background: var(--body-bg, rgba(255, 255, 255, 0.92));
     border-radius: 0.25rem;
 }
 

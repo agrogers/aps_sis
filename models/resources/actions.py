@@ -229,7 +229,10 @@ class APSResource(models.Model):
             'res_model': 'aps.assign.students.wizard',
             'view_mode': 'form',
             'target': 'new',
-            'context': {'default_resource_id': self.id},
+            'context': {
+                'default_resource_id': self.id,
+                'dialog_size': 'extra-large',
+            },
         }
 
     def action_open_all_submissions(self):
@@ -1081,27 +1084,25 @@ class APSResource(models.Model):
 
     @api.model
     def get_hierarchy_cohorts(self, subject_id=False, category_id=False):
-        """Existing class level/year pairs, not a separate cohort registry."""
+        """Return active cohort pairs configured on resources in this hierarchy scope."""
         if self._get_hierarchy_student_context() is not None:
             return []
 
         subjects = self._get_hierarchy_table_subjects(subject_id, category_id)
-        visible_subjects = self.search([
+        visible_resources = self.search([
             ('show_in_hierarchy', '=', True),
             ('subjects', 'in', subjects.ids),
-        ]).mapped('subjects') & subjects
-        classes = self.env['aps.class'].search([
-            ('active', '=', True),
-            ('subject_id', 'in', visible_subjects.ids),
-            ('subject_id.level_id', '!=', False),
-            ('subject_id.level_id.active', '=', True),
-            ('academic_year_id', '!=', False),
+        ])
+        ancestors = visible_resources._get_hierarchy_primary_ancestors()
+        overrides = self.env['aps.resource.term.override'].search([
+            ('resource_id', 'in', ancestors.ids),
+            ('level_id.active', '=', True),
             ('academic_year_id.active', '=', True),
         ])
         pairs = {
-            (cls.subject_id.level_id.id, cls.academic_year_id.id):
-                (cls.subject_id.level_id, cls.academic_year_id)
-            for cls in classes
+            (override.level_id.id, override.academic_year_id.id):
+                (override.level_id, override.academic_year_id)
+            for override in overrides
         }
         cohorts = []
         for (level_id, year_id), (level, year) in pairs.items():
@@ -1119,13 +1120,17 @@ class APSResource(models.Model):
         cohorts.sort(key=lambda c: not c['is_current'])
         return cohorts
 
-    def _get_hierarchy_effective_tag_ids(self, level_id, academic_year_id):
+    def _get_hierarchy_primary_ancestors(self):
         ancestors = self
         frontier = self
         while frontier:
             parent_ids = set(frontier.mapped('primary_parent_id').ids) - set(ancestors.ids)
             frontier = self.search([('id', 'in', list(parent_ids))]) if parent_ids else self.browse()
             ancestors |= frontier
+        return ancestors
+
+    def _get_hierarchy_effective_tag_ids(self, level_id, academic_year_id):
+        ancestors = self._get_hierarchy_primary_ancestors()
         overrides = self.env['aps.resource.term.override'].search([
             ('resource_id', 'in', ancestors.ids),
             ('level_id', '=', level_id),
@@ -1296,7 +1301,7 @@ class APSResource(models.Model):
             or not any(
                 cohort['level_id'] == level_id
                 and cohort['academic_year_id'] == academic_year_id
-                for cohort in self.get_hierarchy_cohorts()
+                for cohort in self.get_hierarchy_cohorts(subject_id)
             )
         ):
             raise UserError(_('Select an available year level and academic year cohort.'))

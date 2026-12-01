@@ -48,6 +48,34 @@ test("all Terms start selected and deselecting one activates the filter", () => 
     expect(explorer.hasActiveTermFilters).toBe(false);
 });
 
+test("cohort choices use the shared method for the selected subject", async () => {
+    const calls = [];
+    const explorer = Object.create(CourseExplorer.prototype);
+    explorer.state = {
+        selectedSubjectId: 42,
+        selectedCohortId: "10:20",
+        cohorts: [],
+    };
+    explorer._loadCohortsRequestId = 0;
+    explorer.orm = {
+        async call(model, method, args) {
+            calls.push([model, method, args]);
+            return [{
+                id: "10:20",
+                level_id: 10,
+                academic_year_id: 20,
+                name: "Y10 - 26/27",
+            }];
+        },
+    };
+
+    await explorer._loadCohorts();
+
+    expect(calls).toEqual([["aps.resources", "get_hierarchy_cohorts", [42]]]);
+    expect(explorer.state.cohorts).toHaveLength(1);
+    expect(explorer.state.selectedCohortId).toBe("10:20");
+});
+
 test("changing Show Terms saves the visibility preference", () => {
     const explorer = makeExplorer([]);
     explorer.state.showTerms = true;
@@ -209,4 +237,26 @@ test("an empty question preview still allows continuing", async () => {
     expect(dialog.state.loading).toBe(false);
     await dialog.onContinue();
     expect(continueCount).toBe(1);
+});
+
+test("assessment descriptions stay with their item while keeping item separators", () => {
+    const table = document.createElement("table");
+    table.className = "ce_quiz_table ce_assessment_table";
+    table.innerHTML = `
+        <tbody>
+            <tr class="ce_quiz_row"><td>Assessment with description</td></tr>
+            <tr class="ce_quiz_row ce_assessment_description_row"><td>Description</td></tr>
+            <tr class="ce_quiz_row"><td>Assessment without description</td></tr>
+        </tbody>
+    `;
+    document.body.appendChild(table);
+
+    try {
+        const rows = table.querySelectorAll("tr");
+        expect(getComputedStyle(rows[0].cells[0]).borderBottomWidth).toBe("0px");
+        expect(getComputedStyle(rows[1].cells[0]).borderBottomWidth).toBe("1px");
+        expect(getComputedStyle(rows[2].cells[0]).borderBottomWidth).toBe("1px");
+    } finally {
+        table.remove();
+    }
 });
