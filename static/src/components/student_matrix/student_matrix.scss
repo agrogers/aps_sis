@@ -6,8 +6,25 @@
 }
 
 .o_student_matrix_toolbar {
-    .o_student_matrix_subject_selector {
+    .o_student_matrix_filter_selector {
         width: 270px;
+    }
+
+    .o_student_matrix_department_selector {
+        width: 135px;
+
+        .aps-searchable-select__menu {
+            width: max-content !important;
+            min-width: 100%;
+            max-width: 320px;
+
+            .dropdown-item .text-truncate {
+                min-width: 0;
+                overflow: visible;
+                text-overflow: clip;
+                white-space: normal;
+            }
+        }
     }
 }
 

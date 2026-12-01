@@ -25,10 +25,14 @@ class TestAPSStudentMatrix(TransactionCase):
             'color_rgb': '#123456',
             'tag_ids': [(6, 0, category_tag.ids)],
         })
+        cls.department = cls.env['hr.department'].create({
+            'name': 'Student Matrix Department',
+        })
         cls.level = cls.env['aps.level'].create({
             'name': 'Student Matrix Level',
             'short_name': 'SML',
             'sequence': 5,
+            'department_id': cls.department.id,
         })
         cls.home_subject = cls.env['aps.subject'].create({
             'name': 'Student Matrix Home Subject',
@@ -124,7 +128,17 @@ class TestAPSStudentMatrix(TransactionCase):
             subjects_by_id[self.home_subject.id]['level_sequence'],
             5,
         )
+        self.assertEqual(
+            subjects_by_id[self.home_subject.id]['department_id'],
+            self.department.id,
+        )
+        self.assertEqual(
+            subjects_by_id[self.home_subject.id]['department_name'],
+            self.department.display_name,
+        )
         self.assertFalse(subjects_by_id[self.other_subject.id]['level_id'])
+        self.assertFalse(subjects_by_id[self.other_subject.id]['department_id'])
+        self.assertFalse(subjects_by_id[self.other_subject.id]['department_name'])
         self.assertEqual(
             subjects_by_id[self.other_subject.id]['category_key'],
             'uncategorized',

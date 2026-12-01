@@ -202,6 +202,16 @@ class APSStudentMatrix(models.TransientModel):
                     else _('Unassigned')
                 ),
                 'level_sequence': s.level_id.sequence if s.level_id else 999999,
+                'department_id': (
+                    s.level_id.department_id.id
+                    if s.level_id and s.level_id.department_id
+                    else False
+                ),
+                'department_name': (
+                    s.level_id.department_id.display_name
+                    if s.level_id and s.level_id.department_id
+                    else False
+                ),
                 'icon_url': (
                     f'/web/image/aps.subject/{s.id}/icon'
                     if s.icon

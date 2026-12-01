@@ -552,6 +552,57 @@ class APSResource(models.Model):
             'current': current_node,
         }
 
+    @api.model
+    def get_course_explorer_assessment_preview(self, resource_id):
+        """Return the question for a Course Explorer assessment preview."""
+        if (
+            isinstance(resource_id, bool)
+            or not isinstance(resource_id, int)
+            or resource_id <= 0
+        ):
+            raise UserError(_('A valid assessment resource is required.'))
+
+        resource = self.browse(resource_id).exists()
+        if not resource:
+            raise UserError(_('The assessment resource could not be found.'))
+        resource.check_access_rights('read')
+        resource.check_access_rule('read')
+        if not resource.type_id.assessment:
+            raise UserError(_('This resource is not an assessment.'))
+
+        submission = resource._find_assigned_assessment_submission(
+            self.env.user.partner_id
+        )
+        today = fields.Date.today()
+        if submission and submission.date_assigned and submission.date_assigned <= today:
+            return {
+                'action': resource._open_assessment_submission_action(submission),
+            }
+
+        question = resource.question or False
+        if resource.has_question == 'use_parent':
+            question = resource._question_from_parent() or False
+        elif resource.has_question == 'no':
+            question = False
+        return {'question': question}
+
+    def _find_assigned_assessment_submission(self, student):
+        self.ensure_one()
+        return self.env['aps.resource.submission'].search([
+            ('task_id.resource_id', '=', self.id),
+            ('task_id.student_id', '=', student.id),
+            ('is_course_explorer', '=', False),
+        ], order='id desc', limit=1)
+
+    def _open_assessment_submission_action(self, submission):
+        return {
+            'type': 'ir.actions.act_window',
+            'res_model': 'aps.resource.submission',
+            'res_id': submission.id,
+            'views': [[False, 'form']],
+            'target': 'current',
+        }
+
     def action_get_or_create_submission(self):
         """Open or create the current student's submission for this resource.
 
@@ -622,16 +673,7 @@ class APSResource(models.Model):
     def _action_get_or_create_assigned_assessment_submission(self, student):
         self.ensure_one()
         submission_model = self.env['aps.resource.submission']
-        submission_domain = [
-            ('task_id.resource_id', '=', self.id),
-            ('task_id.student_id', '=', student.id),
-            ('is_course_explorer', '=', False),
-        ]
-        submission = submission_model.search(
-            submission_domain,
-            order='id desc',
-            limit=1,
-        )
+        submission = self._find_assigned_assessment_submission(student)
 
         if not submission:
             wizard_model = self.env['aps.assign.students.wizard'].sudo().with_context(
@@ -678,21 +720,14 @@ class APSResource(models.Model):
             wizard = wizard_model.new(wizard_values)
             wizard._onchange_has_question()
             wizard.action_assign_students()
-            submission = submission_model.search(
-                submission_domain,
-                order='id desc',
-                limit=1,
-            )
+            submission = self._find_assigned_assessment_submission(student)
 
         if not submission:
             return False
-        return {
-            'type': 'ir.actions.act_window',
-            'res_model': 'aps.resource.submission',
-            'res_id': submission.id,
-            'views': [[False, 'form']],
-            'target': 'current',
-        }
+        today = fields.Date.today()
+        if not submission.date_assigned or submission.date_assigned > today:
+            submission.write({'date_assigned': today})
+        return self._open_assessment_submission_action(submission)
 
     def action_ai_test_mark(self):
         """Start a background AI run for the resource test prompt."""

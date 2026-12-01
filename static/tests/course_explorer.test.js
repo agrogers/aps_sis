@@ -1,5 +1,8 @@
 import { expect, test } from "@odoo/hoot";
-import { CourseExplorer } from "@aps_sis/components/course_explorer/course_explorer";
+import {
+    CourseExplorer,
+    CourseExplorerAssessmentPreviewDialog,
+} from "@aps_sis/components/course_explorer/course_explorer";
 
 const ALL_TERMS = ["1", "2", "3", "4", "5", "6", "7", "8"];
 
@@ -57,4 +60,153 @@ test("changing Show Terms saves the visibility preference", () => {
 
     expect(explorer.state.showTerms).toBe(false);
     expect(saveCount).toBe(1);
+});
+
+function makePreviewDialogProps() {
+    const calls = [];
+    const actions = [];
+    let dialogProps;
+    const explorer = Object.create(CourseExplorer.prototype);
+    explorer._saveStorage = () => {};
+    explorer.dialog = {
+        add(component, props) {
+            expect(component).toBe(CourseExplorerAssessmentPreviewDialog);
+            dialogProps = props;
+        },
+    };
+    explorer.orm = {
+        async call(_model, method, args) {
+            calls.push([method, args]);
+            if (method === "action_get_or_create_submission") {
+                return { type: "ir.actions.act_window", res_id: args[0] };
+            }
+            throw new Error(`Unexpected RPC: ${method}`);
+        },
+    };
+    explorer.action = {
+        doAction(action) {
+            actions.push(action);
+        },
+    };
+    explorer.openAssessmentPreview(
+        { preventDefault() {}, stopPropagation() {} },
+        { id: 17, name: "Assessment", displayName: "Assessment 1" },
+    );
+    return { actions, calls, dialogProps };
+}
+
+function makePreviewDialog(props) {
+    const dialog = Object.create(CourseExplorerAssessmentPreviewDialog.prototype);
+    dialog.props = {
+        resourceId: 17,
+        close() {},
+        onContinue: async () => {},
+        ...props,
+    };
+    dialog.state = {
+        loading: true,
+        question: "",
+        error: "",
+        continuing: false,
+    };
+    return dialog;
+}
+
+test("canceling an assessment preview does not open or create a submission", async () => {
+    const { actions, calls, dialogProps } = makePreviewDialogProps();
+    let closeCount = 0;
+    const dialog = makePreviewDialog({
+        ...dialogProps,
+        close: () => closeCount++,
+    });
+    dialog.orm = {
+        async call(_model, method, args) {
+            calls.push([method, args]);
+            if (method === "get_course_explorer_assessment_preview") {
+                return { question: "<p>Preview question</p>" };
+            }
+            throw new Error(`Unexpected RPC: ${method}`);
+        },
+    };
+    await dialog.loadQuestionPreview();
+
+    expect(dialog.state.question).toBe("<p>Preview question</p>");
+    expect(calls).toEqual([["get_course_explorer_assessment_preview", [17]]]);
+
+    dialog.onCancel();
+    expect(closeCount).toBe(1);
+    expect(actions).toEqual([]);
+    expect(calls).toEqual([["get_course_explorer_assessment_preview", [17]]]);
+});
+
+test("continuing from an assessment preview opens the existing submission flow", async () => {
+    const { actions, calls, dialogProps } = makePreviewDialogProps();
+    const dialog = makePreviewDialog({ ...dialogProps, close() {} });
+    dialog.orm = {
+        async call(_model, method, args) {
+            calls.push([method, args]);
+            if (method === "get_course_explorer_assessment_preview") {
+                return { question: "<p>Preview question</p>" };
+            }
+            throw new Error(`Unexpected RPC: ${method}`);
+        },
+    };
+    await dialog.loadQuestionPreview();
+
+    expect(calls).toEqual([["get_course_explorer_assessment_preview", [17]]]);
+    await dialog.onContinue();
+
+    expect(calls).toEqual([
+        ["get_course_explorer_assessment_preview", [17]],
+        ["action_get_or_create_submission", [17]],
+    ]);
+    expect(actions).toEqual([{ type: "ir.actions.act_window", res_id: 17 }]);
+});
+
+test("available assessments open directly without showing a question", async () => {
+    const { actions, calls, dialogProps } = makePreviewDialogProps();
+    const action = { type: "ir.actions.act_window", res_id: 17 };
+    let closeCount = 0;
+    const orm = {
+        async call(_model, method, args) {
+            calls.push([method, args]);
+            expect(method).toBe("get_course_explorer_assessment_preview");
+            return { action };
+        },
+    };
+    await mountWithCleanup(CourseExplorerAssessmentPreviewDialog, {
+        props: {
+            ...dialogProps,
+            close: () => closeCount++,
+        },
+        env: { services: { orm } },
+        noMainContainer: true,
+        translateFn: (text) => text,
+    });
+    await animationFrame();
+
+    expect(closeCount).toBe(1);
+    expect(calls).toEqual([["get_course_explorer_assessment_preview", [17]]]);
+    expect(actions).toEqual([action]);
+});
+
+test("an empty question preview still allows continuing", async () => {
+    let continueCount = 0;
+    const dialog = makePreviewDialog({
+        onContinue: async () => {
+            continueCount++;
+        },
+    });
+    dialog.orm = {
+        async call() {
+            return { question: false };
+        },
+    };
+
+    await dialog.loadQuestionPreview();
+
+    expect(dialog.questionMarkup).toBe("");
+    expect(dialog.state.loading).toBe(false);
+    await dialog.onContinue();
+    expect(continueCount).toBe(1);
 });

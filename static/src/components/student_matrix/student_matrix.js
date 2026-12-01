@@ -3,6 +3,13 @@ import { useService } from "@web/core/utils/hooks";
 import { registry } from "@web/core/registry";
 import { SearchableSelect } from "@aps_sis/components/searchable_select/searchable_select";
 
+const DISPLAY_MODES = [
+    "selected_subjects",
+    "all_subjects",
+    "selected_categories",
+    "all_categories",
+];
+
 export class StudentMatrix extends Component {
     static template = "aps_sis.StudentMatrix";
     static components = { SearchableSelect };
@@ -18,6 +25,8 @@ export class StudentMatrix extends Component {
         this.orm = useService("orm");
         this._YEAR_STORAGE_KEY = "aps_student_matrix_year_selection";
         this._SUBJECT_STORAGE_KEY = "aps_student_matrix_subject_selection";
+        this._DEPARTMENT_STORAGE_KEY = "aps_student_matrix_department_selection";
+        this._DISPLAY_MODE_STORAGE_KEY = "aps_student_matrix_display_mode";
 
         this.state = useState({
             loading: true,
@@ -27,13 +36,14 @@ export class StudentMatrix extends Component {
             selectedClassIds: [],
             subjectDropdownResetKey: 0,
             selectedStudentId: null,
+            selectedDepartmentIds: [],
             selectedSubjectIds: [],
             selectedMatrixSubjectId: null,
             subjectGroupBy: "level",
             selectedCategoryKey: null,
             hiddenSubjectIds: [],
             hiddenCategoryKeys: [],
-            displayMode: "selected_subjects",
+            displayMode: DISPLAY_MODES[0],
             students: [],
             subjects: [],
             cells: {},
@@ -46,6 +56,7 @@ export class StudentMatrix extends Component {
         onWillStart(async () => {
             await this._loadAcademicYears();
             this._restoreYearSelection();
+            this._restoreDisplayMode();
             await this._loadClasses();
             this.state.loading = false;
         });
@@ -82,6 +93,27 @@ export class StudentMatrix extends Component {
         try {
             localStorage.setItem(this._YEAR_STORAGE_KEY, JSON.stringify(this.state.selectedYearId));
         } catch (e) {}
+    }
+
+    _restoreDisplayMode() {
+        try {
+            const savedMode = localStorage.getItem(this._DISPLAY_MODE_STORAGE_KEY);
+            if (DISPLAY_MODES.includes(savedMode)) {
+                this.state.displayMode = savedMode;
+            } else if (savedMode !== null) {
+                localStorage.removeItem(this._DISPLAY_MODE_STORAGE_KEY);
+            }
+        } catch (err) {
+            console.warn("StudentMatrix: failed to restore display mode", err);
+        }
+    }
+
+    _saveDisplayMode() {
+        try {
+            localStorage.setItem(this._DISPLAY_MODE_STORAGE_KEY, this.state.displayMode);
+        } catch (err) {
+            console.warn("StudentMatrix: failed to save display mode", err);
+        }
     }
 
     async onYearChange(ev) {
@@ -133,6 +165,49 @@ export class StudentMatrix extends Component {
         }
     }
 
+    _saveDepartmentSelection(departmentIds) {
+        try {
+            if (departmentIds.length) {
+                localStorage.setItem(
+                    this._DEPARTMENT_STORAGE_KEY,
+                    JSON.stringify(departmentIds)
+                );
+            } else {
+                localStorage.removeItem(this._DEPARTMENT_STORAGE_KEY);
+            }
+        } catch (err) {
+            console.warn("StudentMatrix: failed to save department selection", err);
+        }
+    }
+
+    _restoreDepartmentSelection() {
+        let savedDepartmentIds = [];
+        try {
+            const raw = localStorage.getItem(this._DEPARTMENT_STORAGE_KEY);
+            const saved = raw ? JSON.parse(raw) : [];
+            savedDepartmentIds = Array.isArray(saved) ? saved : saved ? [saved] : [];
+        } catch (err) {
+            console.warn("StudentMatrix: failed to restore department selection", err);
+            this._saveDepartmentSelection([]);
+        }
+        const availableDepartmentIds = new Set(
+            this.departmentOptions.map((department) => department.value)
+        );
+        this.state.selectedDepartmentIds = [
+            ...new Set(
+                savedDepartmentIds
+                    .map(Number)
+                    .filter(
+                        (departmentId) =>
+                            Number.isInteger(departmentId) &&
+                            departmentId > 0 &&
+                            availableDepartmentIds.has(departmentId)
+                    )
+            ),
+        ];
+        this._saveDepartmentSelection(this.state.selectedDepartmentIds);
+    }
+
     _restoreSubjectSelection() {
         let savedSubjectIds = [];
         try {
@@ -146,7 +221,7 @@ export class StudentMatrix extends Component {
             return;
         }
         const availableSubjectIds = new Set(
-            this.state.subjects.map((subject) => subject.id)
+            this.departmentFilteredSubjects.map((subject) => subject.id)
         );
         this.state.selectedSubjectIds = [
             ...new Set(
@@ -219,16 +294,50 @@ export class StudentMatrix extends Component {
     }
 
     onSubjectChange(subjectIds) {
+        const availableSubjectIds = new Set(
+            this.departmentFilteredSubjects.map((subject) => subject.id)
+        );
         this.state.selectedSubjectIds = [
-            ...new Set((Array.isArray(subjectIds) ? subjectIds : []).map(Number)),
+            ...new Set(
+                (Array.isArray(subjectIds) ? subjectIds : [])
+                    .map(Number)
+                    .filter((subjectId) => availableSubjectIds.has(subjectId))
+            ),
         ];
         this.state.selectedStudentId = null;
         this.state.selectedCategoryKey = null;
         this._saveSubjectSelection(this.state.selectedSubjectIds);
     }
 
-    onSubjectGroupByChange(ev) {
-        this.state.subjectGroupBy = ev.target.value === "category" ? "category" : "level";
+    onDepartmentChange(departmentIds) {
+        const availableDepartmentIds = new Set(
+            this.departmentOptions.map((department) => department.value)
+        );
+        this.state.selectedDepartmentIds = [
+            ...new Set(
+                (Array.isArray(departmentIds) ? departmentIds : [])
+                    .map(Number)
+                    .filter((departmentId) => availableDepartmentIds.has(departmentId))
+            ),
+        ];
+        const availableSubjectIds = new Set(
+            this.departmentFilteredSubjects.map((subject) => subject.id)
+        );
+        this.state.selectedSubjectIds = this.state.selectedSubjectIds.filter(
+            (subjectId) => availableSubjectIds.has(subjectId)
+        );
+        this.state.selectedStudentId = null;
+        this.state.selectedMatrixSubjectId = null;
+        this.state.selectedCategoryKey = null;
+        this.state.hiddenSubjectIds = [];
+        this.state.hiddenCategoryKeys = [];
+        this.state.subjectDropdownResetKey += 1;
+        this._saveDepartmentSelection(this.state.selectedDepartmentIds);
+        this._saveSubjectSelection(this.state.selectedSubjectIds);
+    }
+
+    onSubjectGroupByChange(groupBy) {
+        this.state.subjectGroupBy = groupBy === "category" ? "category" : "level";
     }
 
     async _loadMatrix() {
@@ -264,6 +373,7 @@ export class StudentMatrix extends Component {
             this.state.hiddenCategoryKeys = [];
             this.state.subjects = data.subjects || [];
             await this._loadSubjectLevelsIfMissing();
+            this._restoreDepartmentSelection();
             this._restoreSubjectSelection();
             this.state.cells = data.cells || {};
             this.state.subjectColors = data.subject_colors || {};
@@ -386,7 +496,7 @@ export class StudentMatrix extends Component {
 
     get subjectOptions() {
         const groupByLevel = this.state.subjectGroupBy === "level";
-        const options = this.state.subjects.map((subject) => ({
+        const options = this.departmentFilteredSubjects.map((subject) => ({
             value: subject.id,
             label: this.getSubjectDisplayName(subject),
             iconUrl: subject.icon_url || `/web/image/aps.subject/${subject.id}/icon`,
@@ -410,6 +520,38 @@ export class StudentMatrix extends Component {
                 first.label.localeCompare(second.label)
             );
         });
+    }
+
+    get subjectGroupByOptions() {
+        return [
+            { value: "level", label: "LEVEL" },
+            { value: "category", label: "CATEGORY" },
+        ];
+    }
+
+    get departmentOptions() {
+        const departments = new Map();
+        for (const subject of this.state.subjects) {
+            if (subject.department_id && subject.department_name) {
+                departments.set(subject.department_id, {
+                    value: subject.department_id,
+                    label: subject.department_name,
+                });
+            }
+        }
+        return [...departments.values()].sort((first, second) =>
+            first.label.localeCompare(second.label)
+        );
+    }
+
+    get departmentFilteredSubjects() {
+        if (!this.state.selectedDepartmentIds.length) {
+            return this.state.subjects;
+        }
+        const selectedDepartmentIds = new Set(this.state.selectedDepartmentIds);
+        return this.state.subjects.filter((subject) =>
+            selectedDepartmentIds.has(subject.department_id)
+        );
     }
 
     get categories() {
@@ -561,19 +703,14 @@ export class StudentMatrix extends Component {
     }
 
     onDisplayModeChange(ev) {
-        const validModes = [
-            "selected_subjects",
-            "all_subjects",
-            "selected_categories",
-            "all_categories",
-        ];
-        this.state.displayMode = validModes.includes(ev.target.value)
+        this.state.displayMode = DISPLAY_MODES.includes(ev.target.value)
             ? ev.target.value
-            : "selected_subjects";
+            : DISPLAY_MODES[0];
         this.state.selectedCategoryKey = null;
         this.state.selectedMatrixSubjectId = null;
         this.state.hiddenSubjectIds = [];
         this.state.hiddenCategoryKeys = [];
+        this._saveDisplayMode();
     }
 
     onColumnClick(column) {
@@ -599,6 +736,7 @@ export class StudentMatrix extends Component {
         this.state.selectedCategoryKey = null;
         this.state.hiddenSubjectIds = [];
         this.state.hiddenCategoryKeys = [];
+        this._saveDisplayMode();
     }
 
     onColumnTotalClick(column) {
@@ -615,6 +753,7 @@ export class StudentMatrix extends Component {
                 this.state.selectedSubjectIds[0] === column.id
             ) {
                 this.state.displayMode = "all_subjects";
+                this._saveDisplayMode();
             }
             return;
         }

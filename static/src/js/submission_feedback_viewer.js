@@ -32,6 +32,12 @@ export class SubmissionFeedbackViewer extends Component {
         });
         onWillUpdateProps((nextProps) => {
             if (
+                nextProps.record.resModel !== this.props.record.resModel
+                || nextProps.record.resId !== this.props.record.resId
+            ) {
+                this.state.activeFeedbackId = undefined;
+            }
+            if (
                 this._getHideImagesStorageKey(nextProps.record)
                 !== this._getHideImagesStorageKey(this.props.record)
             ) {
@@ -176,8 +182,14 @@ export class SubmissionFeedbackViewer extends Component {
     }
 
     get renderedFeedbackItems() {
-        return this.consolidatedFeedbackItems.map((item) => ({
+        return this.consolidatedFeedbackItems.map((item, index) => ({
             ...item,
+            key: JSON.stringify([
+                this.props.record.resModel,
+                this.props.record.resId,
+                item.id,
+                index,
+            ]),
             chunkIds: this.feedbackLinksById[item.id] || [],
             isActive: this.currentFeedbackId === item.id,
             toneClass: this._getToneClass(item),

@@ -1,5 +1,6 @@
 import { Component, useState, onWillStart, onMounted, onPatched, onWillUnmount, useRef, markup } from "@odoo/owl";
 import { useService } from "@web/core/utils/hooks";
+import { Dialog } from "@web/core/dialog/dialog";
 import { registry } from "@web/core/registry";
 import { user } from "@web/core/user";
 import { ImageViewerDialog } from "@aui_enhancements/js/image_viewer_dialog";
@@ -12,6 +13,68 @@ const STORAGE_KEY = "aps_course_explorer";
 const TABLE_PREVIEW_LIMIT = 5;
 const TERM_FILTER_NUMBERS = Array.from({ length: 8 }, (_, index) => String(index + 1));
 const DEFAULT_TERM_FILTER_COLOR = "#6c757d";
+
+export class CourseExplorerAssessmentPreviewDialog extends Component {
+    static template = "aps_sis.CourseExplorerAssessmentPreviewDialog";
+    static components = { Dialog };
+    static props = {
+        resourceId: { type: Number },
+        assessmentName: { type: String },
+        onContinue: { type: Function },
+        onOpen: { type: Function },
+        close: { type: Function },
+    };
+
+    setup() {
+        this.orm = useService("orm");
+        this.state = useState({
+            loading: true,
+            question: "",
+            error: "",
+            continuing: false,
+        });
+
+        onMounted(() => this.loadQuestionPreview());
+    }
+
+    async loadQuestionPreview() {
+        try {
+            const preview = await this.orm.call(
+                "aps.resources",
+                "get_course_explorer_assessment_preview",
+                [this.props.resourceId],
+            );
+            if (preview.action) {
+                this.props.close();
+                await this.props.onOpen(preview.action);
+                return;
+            }
+            this.state.question = preview.question || "";
+        } catch (error) {
+            console.error("CourseExplorer: failed to load assessment preview", error);
+            this.state.error = error.message || "Unable to load the question preview.";
+        } finally {
+            this.state.loading = false;
+        }
+    }
+
+    get questionMarkup() {
+        return this.state.question ? markup(this.state.question) : "";
+    }
+
+    onCancel() {
+        this.props.close();
+    }
+
+    async onContinue() {
+        if (this.state.continuing) {
+            return;
+        }
+        this.state.continuing = true;
+        this.props.close();
+        await this.props.onContinue();
+    }
+}
 
 // ─── Recursive tree node sub-component ────────────────────────────────
 
@@ -1610,9 +1673,19 @@ export class CourseExplorer extends Component {
 
     // ── Quiz submission ─────────────────────────────────────────────
 
-    async openQuizSubmission(ev, quizId) {
+    openAssessmentPreview(ev, assessment) {
         ev.preventDefault();
         ev.stopPropagation();
+        this._saveStorage();
+        this.dialog.add(CourseExplorerAssessmentPreviewDialog, {
+            resourceId: assessment.id,
+            assessmentName: assessment.displayName || assessment.name || "",
+            onContinue: () => this.openQuizSubmission(assessment.id),
+            onOpen: (action) => this.action.doAction(action),
+        });
+    }
+
+    async openQuizSubmission(quizId) {
         this._saveStorage();
         try {
             const result = await this.orm.call(

@@ -44,8 +44,22 @@
                             role="option"
                             t-att-aria-selected="selectedOptions.length ? 'false' : 'true'"
                             t-on-click="clearSelection">
+                        <i class="fa fa-times fa-fw" aria-hidden="true"/>
                         <t t-esc="props.clearLabel"/>
                     </button>
+                    <div t-if="props.clearable"
+                         class="dropdown-divider my-1"
+                         role="separator"></div>
+                    <button t-if="hasGroupByToggle"
+                            type="button"
+                            class="dropdown-item text-start fw-bold text-uppercase"
+                            t-att-aria-label="'Cycle grouping; current grouping is ' + groupByLabel"
+                            t-on-click="cycleGroupBy">
+                        <t t-esc="groupByLabel"/>
+                    </button>
+                    <div t-if="hasGroupByToggle"
+                         class="dropdown-divider my-1"
+                         role="separator"></div>
                     <t t-foreach="filteredOptions" t-as="option" t-key="option.value">
                         <div t-if="option.showGroupHeading"
                              class="dropdown-header small text-uppercase fw-bold text-muted border-top mt-1 pt-2 d-flex align-items-center gap-2"

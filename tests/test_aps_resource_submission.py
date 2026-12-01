@@ -122,6 +122,51 @@ class TestAPSSubmissionMassUpdateWizard(TransactionCase):
 
 class TestAPSResourceTaskSubmissionState(TransactionCase):
 
+    def test_locked_resource_tag_sets_submission_due_status(self):
+        tag = self.env['aps.resource.tags'].create({'name': 'State: Locked'})
+        resource = self.env['aps.resources'].create({
+            'name': 'Locked Submission Resource',
+            'tag_ids': [(6, 0, tag.ids)],
+        })
+        task = self.env['aps.resource.task'].create({
+            'resource_id': resource.id,
+            'student_id': self.env['res.partner'].create({
+                'name': 'Locked Submission Student',
+                'is_student': True,
+            }).id,
+        })
+        submission = self.env['aps.resource.submission'].create({
+            'task_id': task.id,
+            'state': 'assigned',
+        })
+
+        self.assertEqual(submission.due_status, 'locked')
+
+    def test_locked_due_status_preserves_task_state(self):
+        student = self.env['res.partner'].create({
+            'name': 'Locked Completed Student',
+            'is_student': True,
+        })
+        tag = self.env['aps.resource.tags'].create({'name': 'State: Locked'})
+        resource = self.env['aps.resources'].create({
+            'name': 'Locked Completed Resource',
+            'tag_ids': [(6, 0, tag.ids)],
+        })
+        task = self.env['aps.resource.task'].create({
+            'resource_id': resource.id,
+            'student_id': student.id,
+        })
+        submission = self.env['aps.resource.submission'].create({
+            'task_id': task.id,
+            'state': 'complete',
+            'date_submitted': fields.Date.today(),
+        })
+
+        task._update_state_from_submissions()
+
+        self.assertEqual(submission.due_status, 'locked')
+        self.assertEqual(task.state, 'complete')
+
     def test_not_submitted_submission_sets_task_overdue(self):
         student = self.env['res.partner'].create({
             'name': 'Overdue Submission Student',
@@ -623,10 +668,10 @@ class TestAPSResourceSubmissionAutoScore(TransactionCase):
         self.child_sub_a.write({'score': 3.0})
         self.assertFalse(self.child_sub_a.auto_score)
 
-    def test_setting_answer_sets_auto_score_false(self):
-        """Writing an answer without explicitly passing auto_score should set auto_score=False."""
+    def test_setting_answer_keeps_auto_score_enabled(self):
+        """Writing an answer without changing the score should preserve auto_score."""
         self.child_sub_a.write({'answer': '<p>My answer</p>'})
-        self.assertFalse(self.child_sub_a.auto_score)
+        self.assertTrue(self.child_sub_a.auto_score)
 
     def test_auto_score_explicit_true_is_preserved(self):
         """Writing score with auto_score=True explicitly should keep auto_score=True."""
@@ -1160,6 +1205,18 @@ class TestCourseExplorerSubmissionLifecycle(TransactionCase):
             'points_scale': 4,
         })
 
+        preview = assessment.get_course_explorer_assessment_preview(assessment.id)
+        self.assertEqual(preview['question'], assessment.question)
+        self.assertNotIn('action', preview)
+        self.assertFalse(self.env['aps.resource.task'].search_count([
+            ('resource_id', '=', assessment.id),
+            ('student_id', '=', self.student.id),
+        ]))
+        self.assertFalse(self.env['aps.resource.submission'].search_count([
+            ('task_id.resource_id', '=', assessment.id),
+            ('task_id.student_id', '=', self.student.id),
+        ]))
+
         action = assessment.action_get_or_create_submission()
         submission = self.env['aps.resource.submission'].browse(action['res_id'])
 
@@ -1178,8 +1235,13 @@ class TestCourseExplorerSubmissionLifecycle(TransactionCase):
         submission._compute_submission_active()
         self.assertFalse(submission.submission_active)
 
+        preview = assessment.get_course_explorer_assessment_preview(assessment.id)
+        self.assertEqual(preview['question'], assessment.question)
+        self.assertNotIn('action', preview)
+
         second_action = assessment.action_get_or_create_submission()
         self.assertEqual(second_action['res_id'], submission.id)
+        self.assertEqual(submission.date_assigned, fields.Date.today())
         self.assertEqual(
             self.env['aps.resource.submission'].search_count([
                 ('task_id.resource_id', '=', assessment.id),
@@ -1188,6 +1250,52 @@ class TestCourseExplorerSubmissionLifecycle(TransactionCase):
             ]),
             1,
         )
+
+    def test_available_assessment_preview_opens_existing_submission_directly(self):
+        assessment_type = self.env['aps.resource.types'].create({
+            'name': 'Available Written Assessment',
+            'assessment': True,
+        })
+        assessment = self.env['aps.resources'].create({
+            'name': 'Available Written Assessment 1',
+            'type_id': assessment_type.id,
+            'has_question': 'yes',
+            'question': '<p>Answer the available question.</p>',
+        })
+        action = assessment.action_get_or_create_submission()
+        submission = self.env['aps.resource.submission'].browse(action['res_id'])
+        past_date = fields.Date.add(fields.Date.today(), days=-1)
+        submission.write({'date_assigned': past_date})
+
+        preview = assessment.get_course_explorer_assessment_preview(assessment.id)
+
+        self.assertEqual(preview['action']['res_id'], submission.id)
+        self.assertEqual(submission.date_assigned, past_date)
+
+    def test_undated_assessment_submission_is_activated_on_attempt(self):
+        assessment_type = self.env['aps.resource.types'].create({
+            'name': 'Undated Written Assessment',
+            'assessment': True,
+        })
+        assessment = self.env['aps.resources'].create({
+            'name': 'Undated Written Assessment 1',
+            'type_id': assessment_type.id,
+            'has_question': 'yes',
+            'question': '<p>Answer the undated question.</p>',
+        })
+        action = assessment.action_get_or_create_submission()
+        submission = self.env['aps.resource.submission'].browse(action['res_id'])
+        submission.write({'date_assigned': False})
+
+        preview = assessment.get_course_explorer_assessment_preview(assessment.id)
+        self.assertEqual(preview['question'], assessment.question)
+        self.assertNotIn('action', preview)
+        self.assertFalse(submission.date_assigned)
+
+        attempt_action = assessment.action_get_or_create_submission()
+
+        self.assertEqual(attempt_action['res_id'], submission.id)
+        self.assertEqual(submission.date_assigned, fields.Date.today())
 
     def test_student_can_create_and_open_non_quiz_assessment(self):
         student_user = self.env['res.users'].with_context(

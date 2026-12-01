@@ -160,7 +160,11 @@ class APSResourceTask(models.Model):
                     _submission_sort_date,
                     reverse=True
                 )[:1]
-                new_state = most_recent.due_status
+                new_state = (
+                    most_recent.state
+                    if most_recent.due_status == 'locked'
+                    else most_recent.due_status
+                )
                 if new_state == 'not_submitted':
                     new_state = 'overdue'
 

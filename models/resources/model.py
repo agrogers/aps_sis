@@ -292,7 +292,17 @@ class APSResource(models.Model):
         compute='_compute_subject_categories',
         store=True,
     )
-    tag_ids = fields.Many2many('aps.resource.tags', string='Tags')
+    tag_ids = fields.Many2many(
+        'aps.resource.tags',
+        string='Tags',
+        help=(
+            'OCR Required queues background OCR for submitted image answers and places '
+            'transcriptions in collapsible sections near their images. OCR Required Primary '
+            'instead places transcriptions at the top of the answer and uses that text, '
+            'without the images, for AI marking. Neither tag triggers submission OCR for '
+            'freeform scanned-exam assessment.'
+        ),
+    )
     task_ids = fields.One2many('aps.resource.task', 'resource_id', string='Tasks')
     parent_ids = fields.Many2many('aps.resources', 'aps_resources_rel', 'child_id', 'parent_id',
                                   string='Parent Resources', domain="[('id', '!=', id)]")

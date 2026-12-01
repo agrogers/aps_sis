@@ -27,10 +27,10 @@ class APSResourceSubmissionOverrides(models.Model):
                 )
             )
         
-        # Mark score and answer as manually set when either is changed without explicitly
-        # passing auto_score=True. Our auto-calculation code always passes auto_score=True
-        # explicitly, so this only triggers for user-initiated changes.
-        if ('score' in vals or 'answer' in vals) and 'auto_score' not in vals:
+        # Mark the score as manually set when it changes without explicitly passing
+        # auto_score=True. Answer updates alone (for example, attaching scanned pages)
+        # should not disable automatic scoring.
+        if 'score' in vals and 'auto_score' not in vals:
             vals['auto_score'] = False
 
         # Capture records that should auto-transition to 'submitted' when a score is entered.

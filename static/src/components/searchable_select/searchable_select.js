@@ -19,6 +19,9 @@ export class SearchableSelect extends Component {
         ariaLabel: { type: String, optional: true },
         clearable: { type: Boolean, optional: true },
         clearLabel: { type: String, optional: true },
+        groupBy: { type: String, optional: true },
+        groupByOptions: { type: Array, optional: true },
+        onGroupByChange: { type: Function, optional: true },
         showIconPlaceholder: { type: Boolean, optional: true },
         isOpen: { type: Boolean, optional: true },
         onOpenChange: { type: Function, optional: true },
@@ -34,6 +37,7 @@ export class SearchableSelect extends Component {
         ariaLabel: "",
         clearable: false,
         clearLabel: "Clear selection",
+        groupByOptions: [],
         showIconPlaceholder: false,
     };
 
@@ -109,6 +113,18 @@ export class SearchableSelect extends Component {
         return this.props.multiple ? false : this.selectedOptions[0]?.badge;
     }
 
+    get hasGroupByToggle() {
+        return this.props.groupByOptions.length > 1 && this.props.onGroupByChange;
+    }
+
+    get groupByLabel() {
+        return (
+            this.props.groupByOptions.find(
+                (option) => option.value === this.props.groupBy
+            )?.label || ""
+        );
+    }
+
     get matchingOptions() {
         const query = this.state.query.trim().toLowerCase();
         return query
@@ -149,6 +165,18 @@ export class SearchableSelect extends Component {
             return "fa fa-minus-square-o fa-fw";
         }
         return "fa fa-square-o fa-fw";
+    }
+
+    cycleGroupBy() {
+        const options = this.props.groupByOptions;
+        if (options.length < 2 || !this.props.onGroupByChange) {
+            return;
+        }
+        const currentIndex = options.findIndex(
+            (option) => option.value === this.props.groupBy
+        );
+        const nextIndex = currentIndex < 0 ? 0 : (currentIndex + 1) % options.length;
+        this.props.onGroupByChange(options[nextIndex].value);
     }
 
     onOptionIconError(option, event) {

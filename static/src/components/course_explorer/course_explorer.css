@@ -991,6 +991,17 @@
     white-space: normal;
 }
 
+.ce_assessment_preview_question {
+    max-height: 70vh;
+    overflow: auto;
+    padding: 1rem;
+}
+
+.ce_assessment_preview_question img {
+    max-width: 100%;
+    height: auto;
+}
+
 .ce_quiz_num .o_pie_info {
     justify-content: center;
     padding: 0 !important;

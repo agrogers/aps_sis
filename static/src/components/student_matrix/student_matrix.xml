@@ -14,7 +14,7 @@
 
                 <!-- Toolbar -->
                 <div class="o_student_matrix_toolbar d-flex align-items-center gap-2 mb-3 flex-wrap">
-                    <div class="ms-auto d-flex align-items-center gap-2">
+                    <div class="d-flex align-items-center gap-2 flex-wrap">
                         <label class="form-label mb-0 fw-bold" for="matrixDisplayMode">Display:</label>
                         <select id="matrixDisplayMode"
                                 class="form-select form-select-sm w-auto"
@@ -37,7 +37,7 @@
                             </option>
                         </select>
                         <label class="form-label mb-0 fw-bold">Subject:</label>
-                        <div class="o_student_matrix_subject_selector">
+                        <div class="o_student_matrix_filter_selector">
                             <SearchableSelect options="subjectOptions"
                                               value="state.selectedSubjectIds"
                                               placeholder="'Select subjects'"
@@ -48,21 +48,25 @@
                                               clearLabel="'Clear selection'"
                                               disabled="!state.subjects.length"
                                               resetKey="state.subjectDropdownResetKey"
+                                              groupBy="state.subjectGroupBy"
+                                              groupByOptions="subjectGroupByOptions"
+                                              onGroupByChange.bind="onSubjectGroupByChange"
                                               onSelectionChange.bind="onSubjectChange"/>
                         </div>
-                        <label class="form-label mb-0 fw-bold" for="matrixSubjectGroupBy">Group by:</label>
-                        <select id="matrixSubjectGroupBy"
-                                class="form-select form-select-sm w-auto"
-                                t-on-change="onSubjectGroupByChange">
-                            <option value="level"
-                                    t-att-selected="state.subjectGroupBy === 'level'">
-                                Level
-                            </option>
-                            <option value="category"
-                                    t-att-selected="state.subjectGroupBy === 'category'">
-                                Category
-                            </option>
-                        </select>
+                        <label class="form-label mb-0 fw-bold">Dept:</label>
+                        <div class="o_student_matrix_filter_selector o_student_matrix_department_selector">
+                            <SearchableSelect options="departmentOptions"
+                                              value="state.selectedDepartmentIds"
+                                              placeholder="'Select departments'"
+                                              searchPlaceholder="'Search departments...'"
+                                              ariaLabel="'Department filter'"
+                                              clearable="true"
+                                              multiple="true"
+                                              clearLabel="'Clear selection'"
+                                              disabled="!departmentOptions.length"
+                                              resetKey="state.subjectDropdownResetKey"
+                                              onSelectionChange.bind="onDepartmentChange"/>
+                        </div>
                         <label class="form-label mb-0 fw-bold" for="academicYearSelect">Academic Year:</label>
                         <select id="academicYearSelect"
                                 class="form-select form-select-sm w-auto"

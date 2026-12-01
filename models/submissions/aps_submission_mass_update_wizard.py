@@ -49,6 +49,7 @@ class APSSubmissionMassUpdateWizard(models.TransientModel):
         ('on-time', 'On Time'),
         ('early', 'Early'),
         ('not_submitted', 'Not Submitted'),
+        ('locked', 'Locked'),
         ], string='Value',
         )
     update_notification_state = fields.Boolean(string='Notification State')

@@ -1,6 +1,46 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <templates xml:space="preserve">
 
+    <t t-name="aps_sis.CourseExplorerAssessmentPreviewDialog">
+        <Dialog title="props.assessmentName" size="'xl'">
+            <t t-if="state.loading">
+                <div class="d-flex justify-content-center align-items-center p-5">
+                    <div class="spinner-border text-primary" role="status">
+                        <span class="visually-hidden">Loading question preview</span>
+                    </div>
+                </div>
+            </t>
+            <t t-elif="state.error">
+                <div class="alert alert-warning mb-0" role="alert">
+                    <t t-esc="state.error"/>
+                </div>
+            </t>
+            <t t-elif="questionMarkup">
+                <div class="ce_assessment_preview_question aui-image-viewer-scope">
+                    <t t-out="questionMarkup"/>
+                </div>
+            </t>
+            <t t-else="">
+                <div class="text-muted p-3">
+                    No question content is available for preview.
+                </div>
+            </t>
+            <t t-set-slot="footer">
+                <button type="button"
+                        class="btn btn-primary"
+                        t-att-disabled="state.loading || state.continuing"
+                        t-on-click="onContinue">
+                    Continue
+                </button>
+                <button type="button"
+                        class="btn btn-secondary ms-2"
+                        t-on-click="onCancel">
+                    Cancel
+                </button>
+            </t>
+        </Dialog>
+    </t>
+
     <!-- ═══════════════════════════════════════════════════════════════
          CourseExplorerTreeNode — recursive tree node
          ═══════════════════════════════════════════════════════════════ -->
@@ -432,7 +472,7 @@
                                         <tbody>
                                             <t t-foreach="this.getVisibleQuizRows(section)" t-as="quiz" t-key="quiz.id">
                                                 <tr class="ce_quiz_row ce_quiz_mastery_row"
-                                                    t-on-click="(ev) => this.openQuizSubmission(ev, quiz.id)">
+                                                    t-on-click="(ev) => { ev.preventDefault(); ev.stopPropagation(); this.openQuizSubmission(quiz.id); }">
                                                     <td class="ce_quiz_name">
                                                         <i class="fa fa-file-text-o me-1"/>
                                                         <t t-esc="quiz.name"/>
@@ -500,7 +540,7 @@
                                     <tbody>
                                         <t t-foreach="this.getVisibleAssessmentRows(section)" t-as="quiz" t-key="quiz.id">
                                             <tr class="ce_quiz_row"
-                                                t-on-click="(ev) => this.openQuizSubmission(ev, quiz.id)">
+                                                t-on-click="(ev) => this.openAssessmentPreview(ev, quiz)">
                                                 <td class="ce_quiz_name">
                                                     <i class="fa fa-file-text-o me-1"/>
                                                     <t t-esc="quiz.displayName || quiz.name"/>
@@ -535,7 +575,7 @@
                                             </tr>
                                             <tr t-if="quiz.description"
                                                 class="ce_quiz_row ce_assessment_description_row"
-                                                t-on-click="(ev) => this.openQuizSubmission(ev, quiz.id)">
+                                                t-on-click="(ev) => this.openAssessmentPreview(ev, quiz)">
                                                 <td colspan="5">
                                                     <small class="ce_assessment_description text-muted">
                                                         <t t-esc="quiz.description"/>

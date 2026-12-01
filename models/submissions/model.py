@@ -63,6 +63,7 @@ class APSResourceSubmission(models.Model):
         return message
 
     def write(self, vals):
+        self._check_student_submission_unlocked()
         tracked = {
             'state', 'score', 'out_of_marks', 'date_submitted',
             'task_id', 'subjects',
@@ -90,6 +91,23 @@ class APSResourceSubmission(models.Model):
                 )
         return result
 
+    def _check_student_submission_unlocked(self):
+        user = self.env.user
+        if not user.has_group('aps_sis.group_aps_student'):
+            return
+        locked_submissions = self.filtered(
+            lambda submission: (
+                submission.student_id == user.partner_id
+                and submission.due_status == 'locked'
+            )
+        )
+        if locked_submissions:
+            raise AccessError(_('This submission is locked and cannot be changed by the student.'))
+
+    def copy(self, default=None):
+        self._check_student_submission_unlocked()
+        return super().copy(default)
+
     def _is_student_created_by_owner(self):
         self.ensure_one()
         return bool(
@@ -100,6 +118,7 @@ class APSResourceSubmission(models.Model):
 
     def action_delete_self_created_submission(self):
         self.ensure_one()
+        self._check_student_submission_unlocked()
         user = self.env.user
         if (
                 not user.has_group('aps_sis.group_aps_student')
@@ -119,6 +138,7 @@ class APSResourceSubmission(models.Model):
         )
 
     def unlink(self):
+        self._check_student_submission_unlocked()
         students = self.mapped('student_id')
         date_ranges = self._weekly_submission_date_ranges()
         result = super().unlink()
@@ -244,6 +264,7 @@ class APSResourceSubmission(models.Model):
         ('on-time', 'On Time'),
         ('early', 'Early'),
         ('not_submitted', 'Not Submitted'),
+        ('locked', 'Locked'),
     ], string='Due Status', compute='_compute_due_status', store=True)
     days_till_due = fields.Integer(compute='_compute_days_till_due', store=True)  # creates a class used to highlight records when they are nearing their due date
     actual_duration = fields.Float(string='Actual Duration (hours)', digits=(16, 1))
@@ -636,11 +657,24 @@ class APSResourceSubmission(models.Model):
             else:
                 record.date_due = False
 
-    @api.depends('date_due', 'date_submitted', 'date_completed', 'state')
+    @api.depends(
+        'date_due',
+        'date_submitted',
+        'date_completed',
+        'state',
+        'resource_id.tag_ids.name',
+    )
     def _compute_due_status(self):
         
         now = fields.Date.today()
         for record in self:
+            if any(
+                ''.join(tag.name.casefold().split()) == 'state:locked'
+                for tag in record.resource_id.sudo().tag_ids
+            ):
+                record.due_status = 'locked'
+                continue
+
             if (
                 record.date_due
                 and not record.date_submitted
