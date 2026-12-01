@@ -12,6 +12,7 @@ from . import past_paper_progress
 from . import teacher_dashboard
 from . import aps_resource_tags
 from . import aps_resource_types
+from . import question_templates
 from . import aps_resource_task
 from . import aps_resource_mass_update_wizard
 from . import exam_import

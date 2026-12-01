@@ -18,6 +18,7 @@ from . import test_exam_question_identifier_data
 from . import test_past_paper_progress
 from . import test_exam_exclusion_zones
 from . import test_exam_paper_import
+from . import test_question_templates
 from . import test_aps_student_matrix
 from . import test_submission_ocr
 from . import test_exam_submission_answer_import

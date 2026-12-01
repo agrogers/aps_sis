@@ -419,6 +419,49 @@ class TestExamPaperImport(TransactionCase):
         self.assertEqual(bounds[3], 986)
         self.assertGreater(bounds[3] - bounds[1], importer._SECTION_CROP_MIN_HEIGHT)
 
+    def test_detected_crop_boundary_uses_manually_edited_next_section_y1(self):
+        job = self.env['aps.exam.paper.import'].create({
+            'name': 'Edited next section boundary', 'resource_id': self.resource.id,
+            'question_attachment_id': self._attachment('edited-boundary-que.pdf').id,
+            'mark_scheme_attachment_id': self._attachment('edited-boundary-rms.pdf').id,
+        })
+        page_image = self.env['ir.attachment'].create({
+            'name': 'edited-boundary-page.png', 'type': 'binary', 'datas': 'aGVsbG8=',
+            'mimetype': 'image/png',
+        })
+        page = self.env['aps.exam.paper.page'].create({
+            'import_id': job.id, 'document_type': 'question', 'page_number': 1,
+            'render_dpi': 150, 'width': 1000, 'height': 1500,
+            'attachment_id': page_image.id, 'ai_state': 'complete',
+        })
+        self.env['aps.exam.paper.section'].create({
+            'import_id': job.id, 'sequence': 2, 'source_key': '6c',
+            'display_label': 'Q6c',
+            'question_regions': [{
+                'page_number': 1, 'source_key': '6c', 'x1': 75, 'y1': 400,
+                'x2': 925, 'y2': 600, 'coordinate_system': 'pixels', 'manual': True,
+            }],
+        })
+        detections = [{
+            'page': page,
+            'detection': {'regions': [{'x1': 75, 'y1': 200, 'x2': 925, 'y2': 250}]},
+            'label': 'Q6c',
+            'normalised_label': '6c',
+            'source_key': '6c',
+            'hierarchy_level': 2,
+            'analysis': {'coordinate_system': 'pixels'},
+        }]
+
+        with patch.object(type(job), '_collect_page_detections', return_value=detections):
+            label_positions = job._page_label_positions('question')
+
+        bounds = job._crop_bounds(
+            {'y1': 100, 'source_key': '6b', 'detection_label': 'Q6b', 'ai_coordinate_system': 'pixels'},
+            page, label_positions, y_adjustment=6,
+        )
+
+        self.assertEqual(bounds[3], 394)
+
     def test_custom_crop_margins_apply_to_crops_and_region_editor(self):
         importer = self.env['aps.exam.paper.import'].create({
             'name': 'Custom crop margins', 'resource_id': self.resource.id,

@@ -7,7 +7,7 @@
 	'description': 'APEX - Academic Progress and Excellence. Helps to track student progress. It will work with  EduCat SIS',
 	'author': 'APS',
 	'license': 'LGPL-3',
-	'depends': ['base', 'web', 'mail', 'portal', 'hr', 'hr_contract_extended', 'hr_skills', 'partner_multi_relation', 'spreadsheet_dashboard', 'calendar', 'aps_ai', 'ar_tts', 'aui_enhancements', 'id_photo_sync'],
+	'depends': ['base', 'web', 'mail', 'portal', 'hr', 'hr_contract_extended', 'hr_skills', 'partner_multi_relation', 'spreadsheet_dashboard', 'calendar', 'aps_ai', 'aui_enhancements', 'id_photo_sync'],
 	'post_init_hook': 'post_init_hook',
 	'data': [
 		'security/groups.xml',
@@ -20,6 +20,7 @@
 		'data/exam_import_vision_prompts.xml',
 		'data/aps_calendar_date_type_data.xml',
 		'data/aps_exam_paper_question_identifier_data.xml',
+		'data/aps_resource_types_data.xml',
 		'data/certificate_templates.xml',
 		'data/subject_categories.xml',
 		'views/resources/aps_resource_custom_name_views.xml',		

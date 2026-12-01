@@ -176,7 +176,37 @@ class APSExamPaperImportBuild(models.Model):
                 'hierarchy_level': item['hierarchy_level'],
                 'y': y_value,
             })
-        for values in positions.values():
+        field_name = 'question_regions' if document_type == 'question' else 'answer_regions'
+        edited_positions = {}
+        for section in self.section_ids:
+            regions = getattr(section, field_name) or []
+            edited_page_numbers = {
+                self._region_page_number(region)
+                for region in regions
+                if isinstance(region, dict) and region.get('manual')
+            }
+            for page_number in edited_page_numbers:
+                page = self.page_ids.filtered(
+                    lambda candidate: candidate.document_type == document_type
+                    and candidate.page_number == page_number
+                )[:1]
+                if not page or not page.height:
+                    continue
+                current_positions = []
+                for region in regions:
+                    if not isinstance(region, dict) or self._region_page_number(region) != page_number:
+                        continue
+                    try:
+                        current_positions.append(float(region['y1']) / page.height)
+                    except (KeyError, TypeError, ValueError):
+                        continue
+                if current_positions:
+                    edited_positions[(page_number, section.source_key)] = min(current_positions)
+        for page_number, values in positions.items():
+            for value in values:
+                edited_y = edited_positions.get((page_number, value.get('source_key')))
+                if edited_y is not None:
+                    value['y'] = edited_y
             values.sort(key=lambda value: value['y'])
         return positions
 
@@ -759,7 +789,22 @@ class APSExamPaperImportBuild(models.Model):
                 if child_has_children:
                     child_values['has_child_resources'] = 'yes'
                 else:
-                    child_values.update(self._leaf_question_ai_values(section.maximum_mark))
+                    templates = child._find_question_templates(
+                        marks=section.maximum_mark,
+                    )
+                    if templates:
+                        template_values = child._question_template_values(
+                            templates,
+                            replace_build_defaults=True,
+                        )
+                        child_values.setdefault('tag_ids', []).extend(
+                            template_values.pop('tag_ids', [])
+                        )
+                        child_values.update(template_values)
+                    else:
+                        child_values.update(
+                            self._leaf_question_ai_values(section.maximum_mark)
+                        )
                 if not child.description and section.question_summary:
                     child_values['description'] = section.question_summary
                 child.write(child_values)
@@ -777,7 +822,18 @@ class APSExamPaperImportBuild(models.Model):
                 'tag_ids': self._finalised_tag_commands(root, finalised_tag),
             }
             if not root_has_children:
-                root_values.update(self._leaf_question_ai_values(total_marks))
+                templates = root._find_question_templates(marks=total_marks)
+                if templates:
+                    template_values = root._question_template_values(
+                        templates,
+                        replace_build_defaults=True,
+                    )
+                    root_values.setdefault('tag_ids', []).extend(
+                        template_values.pop('tag_ids', [])
+                    )
+                    root_values.update(template_values)
+                else:
+                    root_values.update(self._leaf_question_ai_values(total_marks))
             if not root.description and root_section.question_summary:
                 root_values['description'] = root_section.question_summary
             root.write(root_values)

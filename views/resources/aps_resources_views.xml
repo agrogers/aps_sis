@@ -153,6 +153,7 @@
                     <field name="exam_import_count" invisible="1"/>
                     <field name="detected_section_count" invisible="1"/>
                     <field name="rendered_page_count" invisible="1"/>
+                    <field name="is_question_template" invisible="1"/>
                     <div name="button_box" class="oe_button_box">
                         <button name="action_open_all_submissions" type="object"
                                 class="oe_stat_button" icon="fa-inbox"
@@ -228,6 +229,12 @@
                                     </div>
                                     <field name="category"/>
                                     <field name="marks" widget="float_sentinel"/>
+                                    <div class="alert alert-info" role="alert"
+                                         invisible="not is_question_template">
+                                        Set Out of Marks to the question's maximum marks, then attach this resource
+                                        as a supporting resource to the question or one of its parent resources.
+                                        Every matching template in the parent chain is applied.
+                                    </div>
                                     <field name="score_contributes_to_parent" widget="boolean_toggle" invisible="not parent_ids"/>
                                     <field name="weight"/>
                                     <field name="subjects" widget="many2many_tags" options="{'no_create': True}"/>
@@ -270,7 +277,6 @@
                             </group>
                         </page>
                         <page string="Notes" invisible="has_notes=='no'">
-                            <widget name="resource_notes_speaker"/>
                             <field name="notes"  invisible="has_notes not in ['yes','use_parent']" 
                                     nolabel="1" placeholder="Enter the notes for this resource." readonly="has_notes=='use_parent'"/>
                             <group invisible="not has_notes=='use_parent'" >
@@ -453,8 +459,15 @@
                         <page string="Tree View">
                             <widget name="resource_tree_widget"/>
                         </page>
-                        <page string="AI Instructions" invisible="ai_action=='none'">
+                        <page string="AI Instructions"
+                              invisible="ai_action == 'none' and not is_question_template">
                             <field name="is_aps_manager" invisible="1"/>
+                            <group invisible="not is_question_template">
+                                <div class="alert alert-info" role="alert">
+                                    Configure the AI options, prompts, and instructions to apply to matching
+                                    questions. Unset options do not disable settings from other templates.
+                                </div>
+                            </group>
                             <!-- Info box explaining how the AI Instructions tab works -->
                             <group>
                                 <group invisible="ai_action == 'mark_scanned_exam'">
@@ -724,6 +737,8 @@
                 <filter name="no_parent" string="Root Resources" domain="[('parent_ids','=',False)]"/>
                 <filter name="has_url" string="Has URL" domain="[('url','!=',False)]"/>
                 <filter name="has_marks" string="Has Marks" domain="[('marks','>',0)]"/>
+                <filter name="question_templates" string="Question Templates"
+                        domain="[('type_id.name', '=', 'Question Template')]"/>
                 <separator/>
                 <filter name="has_question_yes" string="Has Question" domain="[('has_question','in',['yes','hidden'])]"/>
                 <filter name="has_question_hidden" string="Question Hidden from Students" domain="[('has_question','=','hidden')]"/>
@@ -804,6 +819,16 @@
         <field name="state">code</field>
         <field name="code">env['aps.resources'].action_force_update_display_names()
         </field>
+    </record>
+
+    <record id="action_apply_question_templates" model="ir.actions.server">
+        <field name="name">Apply Question Templates</field>
+        <field name="model_id" ref="model_aps_resources"/>
+        <field name="binding_model_id" ref="model_aps_resources"/>
+        <field name="binding_type">action</field>
+        <field name="state">code</field>
+        <field name="code">action = records.action_apply_question_templates()</field>
+        <field name="groups_id" eval="[(4, ref('aps_sis.group_aps_teacher'))]"/>
     </record>
 
     <!-- Global maintenance action: discover leaf submissions and rebuild

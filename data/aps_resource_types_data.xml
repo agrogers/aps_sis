@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<odoo>
+    <data noupdate="1">
+        <record id="resource_type_question_template" model="aps.resource.types">
+            <field name="name">Question Template</field>
+            <field name="description">Applies tags, prompts, and AI settings to matching question resources.</field>
+            <field name="assessment" eval="False"/>
+        </record>
+    </data>
+</odoo>
