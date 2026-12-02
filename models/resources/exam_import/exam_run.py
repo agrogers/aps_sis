@@ -249,6 +249,28 @@ class APSExamPaperImportRun(models.Model):
             for attempt in range(3):
                 try:
                     response, log_record = importer._analyse_page_image(model, page)
+                    refinement_error = False
+                    if page.document_type == 'question':
+                        try:
+                            response, refinement_log = importer._refine_question_region_y1(
+                                model, page, response,
+                            )
+                            log_record = refinement_log or log_record
+                        except Exception as exc:
+                            refinement_error = _(
+                                'Question-region Y1 refinement failed: %s'
+                            ) % exc
+                            _logger.exception(
+                                'Question-region Y1 refinement failed for rendered page %s.',
+                                page.display_name,
+                            )
+                            latest_log = self.env['aps.ai.call.log'].search([
+                                ('related_model', '=', 'aps.exam.paper.page'),
+                                ('related_res_id', '=', page.id),
+                                ('request_type', '=', importer._EXAM_PAGE_ANALYSIS_REQUEST_TYPE),
+                            ], order='create_date desc, id desc', limit=1)
+                            if latest_log:
+                                log_record = latest_log
                     page.write({
                         'ai_response': response,
                         'printed_page_number': importer._normalise_page_metadata(
@@ -257,7 +279,7 @@ class APSExamPaperImportRun(models.Model):
                         'barcode_value': importer._normalise_page_metadata(response.get('barcode_value')),
                         'exclusion_regions': importer._merge_page_exclusion_regions(page, response),
                         'ai_state': 'complete',
-                        'error_message': False,
+                        'error_message': refinement_error,
                         'ai_call_log_id': log_record.id if log_record else False,
                     })
                     last_error = None

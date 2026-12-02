@@ -161,13 +161,25 @@ class APSExamPaperImportBuild(models.Model):
             if not regions:
                 continue
             page = item['page']
+            analysis = item.get('analysis') or {}
             scaled_regions = [
-                self._scale_region_to_page(region, page, item.get('analysis') or {})
+                self._scale_region_to_page(region, page, analysis)
                 for region in regions
             ]
             y_value = min(
                 float(region.get('y1', 0) or 0) / page.height
                 for region in scaled_regions
+            )
+            label_scaled_regions = [
+                self._scale_region_to_page({
+                    **region,
+                    'y1': region.get('original_y1', region.get('y1')),
+                }, page, analysis)
+                for region in regions
+            ]
+            label_y_value = min(
+                float(region.get('y1', 0) or 0) / page.height
+                for region in label_scaled_regions
             )
             positions.setdefault(item['page'].page_number, []).append({
                 'label': item['label'],
@@ -175,17 +187,18 @@ class APSExamPaperImportBuild(models.Model):
                 'source_key': item['source_key'],
                 'hierarchy_level': item['hierarchy_level'],
                 'y': y_value,
+                'label_y': label_y_value,
             })
         field_name = 'question_regions' if document_type == 'question' else 'answer_regions'
-        edited_positions = {}
+        section_positions = {}
         for section in self.section_ids:
             regions = getattr(section, field_name) or []
-            edited_page_numbers = {
+            page_numbers = {
                 self._region_page_number(region)
                 for region in regions
-                if isinstance(region, dict) and region.get('manual')
+                if isinstance(region, dict)
             }
-            for page_number in edited_page_numbers:
+            for page_number in page_numbers - {None}:
                 page = self.page_ids.filtered(
                     lambda candidate: candidate.document_type == document_type
                     and candidate.page_number == page_number
@@ -201,13 +214,13 @@ class APSExamPaperImportBuild(models.Model):
                     except (KeyError, TypeError, ValueError):
                         continue
                 if current_positions:
-                    edited_positions[(page_number, section.source_key)] = min(current_positions)
+                    section_positions[(page_number, section.source_key)] = min(current_positions)
         for page_number, values in positions.items():
             for value in values:
-                edited_y = edited_positions.get((page_number, value.get('source_key')))
-                if edited_y is not None:
-                    value['y'] = edited_y
-            values.sort(key=lambda value: value['y'])
+                section_y = section_positions.get((page_number, value.get('source_key')))
+                if section_y is not None:
+                    value['y'] = section_y
+            values.sort(key=lambda value: value.get('label_y', value['y']))
         return positions
 
     @staticmethod
@@ -216,7 +229,11 @@ class APSExamPaperImportBuild(models.Model):
             y_value = float(region.get(coordinate, 0))
         except (TypeError, ValueError):
             return 0.0
-        coordinate_system = (region.get('ai_coordinate_system') or '').casefold()
+        coordinate_system = (region.get('coordinate_system') or '').casefold()
+        if not coordinate_system and isinstance(region.get('ai_coordinates'), dict):
+            coordinate_system = 'pixels'
+        if not coordinate_system:
+            coordinate_system = (region.get('ai_coordinate_system') or '').casefold()
         if coordinate_system in ('pixels', 'pixel'):
             return y_value / page.height if page.height else 0.0
         return APSExamPaperImportBuild._coordinate_as_fraction(y_value, page.height)

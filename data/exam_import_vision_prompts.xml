@@ -22,6 +22,22 @@ Exclude running headers, footers, general instructions, and blank answer spaces.
 A bare number starts a root question only when it begins actual question text. On later pages, return labels such as (a), (b), (i), and (ii) as printed; the application resolves continuation labels against the most likely preceding root or part. Read marks printed at the end of question text, commonly as (2), but do not confuse them with question identifiers. Never return a detection for a label that is not visibly present on this page. When uncertain, include the detection with a lower confidence rather than guessing.]]></field>
             <field name="notes">Used as the system prompt for exam-import question-paper images. Exam import looks up this record by its exact Prompt Name; keep it exactly "Exam Import Question Analyse". Edit Prompt to change the analysis instructions. Default Prompt is the read-only original seed and is not a runtime fallback.</field>
         </record>
+        <record id="prompt_exam_import_question_y1_refinement" model="ai_prompts">
+            <field name="sequence">11</field>
+            <field name="prompt_name">Exam Import Question Y1 Refinement</field>
+            <field name="message_section">system</field>
+            <field name="enabled" eval="True"/>
+            <field name="prompt"><![CDATA[
+This is a narrow coordinate-refinement pass for an IGCSE question paper. The original page image is included earlier in this request, and a JSON list of existing question regions follows. For every listed region, identify the topmost visible printed content belonging to that question section, including raised content such as fraction numerators or superscripts that may appear above the question identifier.
+
+For this follow-up response only, these instructions replace the earlier full-detection response shape and identifier-only region-bound rules. The first-pass detections must remain unchanged except for the returned y1 values.
+
+Return the y1 coordinate in integer pixels relative to the exact image dimensions. y1 must be at or above the existing identifier y1 (a smaller or equal coordinate); if no question content rises above the identifier, return the existing y1 unchanged. Do not change x1, x2, y2, labels, or any other detection data. Do not include content belonging to a preceding question. Return exactly one result for every input region, preserving its detection_index and region_index.
+
+Return only JSON with this shape: {"refinements":[{"detection_index":integer,"region_index":integer,"y1":number}]}.
+]]></field>
+            <field name="notes">Appended after the unchanged question-page analysis request to refine crop-top coordinates while reusing its shared multimodal prefix. Exam import looks up this record by its exact Prompt Name; keep it exactly "Exam Import Question Y1 Refinement".</field>
+        </record>
         <record id="prompt_exam_import_answer_analyse" model="ai_prompts">
             <field name="sequence">11</field>
             <field name="prompt_name">Exam Import Answer Analyse</field>

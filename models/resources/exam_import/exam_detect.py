@@ -182,6 +182,7 @@ class APSExamPaperImportDetect(models.Model):
                 'detection_label': label,
                 'source_key': source_key,
                 'detection_order': index,
+                'coordinate_system': 'pixels',
                 'ai_coordinates': original,
                 'ai_image_width': analysis.get('image_width'),
                 'ai_image_height': analysis.get('image_height'),
@@ -504,10 +505,10 @@ class APSExamPaperImportDetect(models.Model):
                 try:
                     region = min(
                         regions,
-                        key=lambda item: float(item.get('y1', 0) or 0),
+                        key=lambda item: float(item.get('original_y1', item.get('y1', 0)) or 0),
                     )
-                    top = float(region.get('y1', 0) or 0)
-                    bottom = float(region.get('y2', top) or top)
+                    top = float(region.get('original_y1', region.get('y1', 0)) or 0)
+                    bottom = float(region.get('original_y2', region.get('y2', top)) or top)
                     left = float(region.get('x1', 0) or 0)
                 except (TypeError, ValueError):
                     unpositioned.append((index, detection))
@@ -568,7 +569,11 @@ class APSExamPaperImportDetect(models.Model):
             return False
         try:
             width = max(float(region.get('x2', 0)) - float(region.get('x1', 0)) for region in regions)
-            height = max(float(region.get('y2', 0)) - float(region.get('y1', 0)) for region in regions)
+            height = max(
+                float(region.get('original_y2', region.get('y2', 0)))
+                - float(region.get('original_y1', region.get('y1', 0)))
+                for region in regions
+            )
         except (TypeError, ValueError):
             return False
         return width <= page.width * 0.2 and height <= page.height * 0.08

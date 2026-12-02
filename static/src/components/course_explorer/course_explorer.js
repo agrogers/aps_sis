@@ -254,7 +254,9 @@ export class CourseExplorer extends Component {
                 name: `Term ${number}`,
                 color: DEFAULT_TERM_FILTER_COLOR,
             })),
-            selectedTermNumbers: [...TERM_FILTER_NUMBERS],
+            selectedTermNumbers: this._restoreSelectedTermNumbers(
+                saved.selectedTermNumbers,
+            ),
             showTerms: saved.showTerms !== false,
             tree: [],
             contentSections: [],
@@ -371,6 +373,13 @@ export class CourseExplorer extends Component {
         } catch {
             return {};
         }
+    }
+
+    _restoreSelectedTermNumbers(savedTermNumbers) {
+        if (!Array.isArray(savedTermNumbers)) {
+            return [...TERM_FILTER_NUMBERS];
+        }
+        return TERM_FILTER_NUMBERS.filter((number) => savedTermNumbers.includes(number));
     }
 
     _toPositiveId(value) {
@@ -525,6 +534,7 @@ export class CourseExplorer extends Component {
                 sidebarCollapsed: this.state.sidebarCollapsed,
                 resourceTocCollapsed: this.state.resourceTocCollapsed,
                 showTerms: this.state.showTerms,
+                selectedTermNumbers: this.state.selectedTermNumbers,
                 scrollPosition: this.contentRef.el
                     ? this.contentRef.el.scrollTop
                     : 0,
@@ -859,6 +869,7 @@ export class CourseExplorer extends Component {
         this.state.selectedTermNumbers = TERM_FILTER_NUMBERS.filter(
             (number) => selected.has(number),
         );
+        this._saveStorage();
     }
 
     onShowTermsChange(ev) {

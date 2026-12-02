@@ -1,8 +1,10 @@
 """AI vision analysis of rendered exam paper pages."""
 import base64
+import copy
+import json
 import logging
+import math
 import mimetypes
-from typing import Any
 
 from odoo import _, api, models
 from odoo.exceptions import UserError, ValidationError
@@ -13,10 +15,12 @@ _logger = logging.getLogger(__name__)
 class APSExamPaperImportAnalyse(models.Model):
     _inherit = 'aps.exam.paper.import'
 
+    _EXAM_PAGE_ANALYSIS_REQUEST_TYPE = 'exam_paper_page_analysis'
     _EXAM_VISION_PROMPT_NAMES = {
         'question': 'Exam Import Question Analyse',
         'mark_scheme': 'Exam Import Answer Analyse',
     }
+    _EXAM_QUESTION_Y1_REFINEMENT_PROMPT_NAME = 'Exam Import Question Y1 Refinement'
 
     @staticmethod
     def _normalise_page_metadata(value):
@@ -89,12 +93,13 @@ class APSExamPaperImportAnalyse(models.Model):
         mime_type = attachment.mimetype or mimetypes.guess_type(attachment.name or '')[0] or 'image/png'
         return 'data:%s;base64,%s' % (mime_type, base64.b64encode(image_data).decode('ascii'))
 
-    def _analyse_page_image(self, model, page_record):
+    def _page_analysis_user_message(self, model, page_record):
         page_image = page_record.attachment_id
         image_uri = self._image_data_uri(page_image)
         if not image_uri:
             raise UserError(_('Rendered page %s is empty.') % page_image.name)
-        content: list[dict[str, Any]] = [
+        content = [
+            {'type': 'image_url', 'image_url': {'url': image_uri}},
             {'type': 'text', 'text': (
                 'Analyse only page %s of the %s. Return only labels visibly printed on this page. '
                 'The current image is exactly %sx%s pixels. Return all region coordinates as pixel '
@@ -104,12 +109,16 @@ class APSExamPaperImportAnalyse(models.Model):
                    page_record.width, page_record.height)
             )},
         ]
-        content.append({'type': 'image_url', 'image_url': {'url': image_uri}})
+        if model.provider_id._is_openrouter():
+            content[-1]['cache_control'] = {'type': 'ephemeral'}
+        return {'role': 'user', 'content': content}
+
+    def _analyse_page_image(self, model, page_record):
         payload = {
             'model': model.model_key,
             'messages': [
                 {'role': 'system', 'content': self._vision_system_prompt(page_record.document_type)},
-                {'role': 'user', 'content': content},
+                self._page_analysis_user_message(model, page_record),
             ],
             'temperature': 0,
             'max_completion_tokens': model.max_completion_tokens,
@@ -117,7 +126,7 @@ class APSExamPaperImportAnalyse(models.Model):
         }
         result = model._execute_logged_router_call(
             payload,
-            request_type='exam_paper_page_analysis',
+            request_type=self._EXAM_PAGE_ANALYSIS_REQUEST_TYPE,
             related_record=page_record,
         )
         log_record = result.get('log_record')
@@ -132,8 +141,142 @@ class APSExamPaperImportAnalyse(models.Model):
             elif all(isinstance(item, dict) for item in response_json):
                 response_json = {'detections': response_json}
         if not isinstance(response_json, dict) or not isinstance(response_json.get('detections'), list):
-            raise ValidationError(_('Vision analysis for %s did not return the required detections JSON.') % page_image.name)
+            raise ValidationError(_(
+                'Vision analysis for %s did not return the required detections JSON.'
+            ) % page_record.attachment_id.name)
         return response_json, result.get('log_record')
+
+    def _vision_question_y1_refinement_prompt(self):
+        prompt = self.env['ai_prompts'].sudo().search([
+            ('prompt_name', '=', self._EXAM_QUESTION_Y1_REFINEMENT_PROMPT_NAME),
+        ], limit=1)
+        if not prompt or not prompt.enabled or not (prompt.prompt or '').strip():
+            raise UserError(_(
+                'The exam-import prompt "%s" must exist, be enabled, and contain prompt text. '
+                'Check the Prompt Templates menu.'
+            ) % self._EXAM_QUESTION_Y1_REFINEMENT_PROMPT_NAME)
+        return prompt.prompt
+
+    def _refine_question_region_y1(self, model, page_record, response):
+        if page_record.document_type != 'question':
+            return response, False
+
+        detections = response.get('detections') or []
+        region_context = []
+        for detection_index, detection in enumerate(detections):
+            if not isinstance(detection, dict):
+                raise ValidationError(_('Question-page detections must be JSON objects.'))
+            for region_index, region in enumerate(detection.get('regions') or []):
+                if not isinstance(region, dict):
+                    raise ValidationError(_('Question regions must be JSON objects.'))
+                region_context.append({
+                    'detection_index': detection_index,
+                    'region_index': region_index,
+                    'raw_label': detection.get('raw_label') or detection.get('display_label') or '',
+                    'question_summary': detection.get('question_summary') or '',
+                    'bounds': {
+                        key: region.get(key)
+                        for key in ('x1', 'y1', 'x2', 'y2')
+                    },
+                })
+        if not region_context:
+            return response, False
+
+        refinement_instruction = self._vision_question_y1_refinement_prompt()
+        refinement_context = json.dumps(region_context, ensure_ascii=False, separators=(',', ':'))
+        payload = {
+            'model': model.model_key,
+            'messages': [
+                {'role': 'system', 'content': self._vision_system_prompt('question')},
+                self._page_analysis_user_message(model, page_record),
+                {'role': 'system', 'content': (
+                    '%s\n\nRefine these existing regions only:\n%s'
+                    % (refinement_instruction, refinement_context)
+                )},
+            ],
+            'temperature': 0,
+            'max_completion_tokens': model.max_completion_tokens,
+            'response_format': {'type': 'json_object'},
+        }
+        result = model._execute_logged_router_call(
+            payload,
+            request_type=self._EXAM_PAGE_ANALYSIS_REQUEST_TYPE,
+            related_record=page_record,
+        )
+        response_json = model._parse_router_response_json(
+            model._extract_message_content(result['response_json'])
+        )
+        if not isinstance(response_json, dict) or not isinstance(response_json.get('refinements'), list):
+            raise ValidationError(_('Question-region refinement did not return the required refinements JSON.'))
+        return (
+            self._apply_question_region_y1_refinements(response, response_json['refinements'], page_record),
+            result.get('log_record'),
+        )
+
+    @staticmethod
+    def _apply_question_region_y1_refinements(response, refinements, page_record):
+        refined_response = copy.deepcopy(response)
+        expected_regions = {}
+        for detection_index, detection in enumerate(refined_response.get('detections') or []):
+            if not isinstance(detection, dict):
+                raise ValidationError(_('Question-page detections must be JSON objects.'))
+            for region_index, region in enumerate(detection.get('regions') or []):
+                if not isinstance(region, dict):
+                    raise ValidationError(_('Question regions must be JSON objects.'))
+                expected_regions[(detection_index, region_index)] = region
+
+        supplied_coordinates = {}
+        for item in refinements:
+            if not isinstance(item, dict):
+                raise ValidationError(_('Each question-region refinement must be a JSON object.'))
+            detection_index = item.get('detection_index')
+            region_index = item.get('region_index')
+            if (
+                isinstance(detection_index, bool) or not isinstance(detection_index, int)
+                or isinstance(region_index, bool) or not isinstance(region_index, int)
+            ):
+                raise ValidationError(_('Question-region refinement indexes must be integers.'))
+            key = (detection_index, region_index)
+            if key not in expected_regions or key in supplied_coordinates:
+                raise ValidationError(_('Question-region refinements contain an unknown or duplicate region.'))
+            if isinstance(item.get('y1'), bool):
+                raise ValidationError(_('Question-region refinement y1 coordinates must be numbers.'))
+            region = expected_regions[key]
+            if any(
+                isinstance(region.get(coordinate), bool)
+                for coordinate in ('y1', 'y2', 'original_y1', 'original_y2')
+            ):
+                raise ValidationError(_('Question-region coordinates must be numbers.'))
+            try:
+                y1 = float(item['y1'])
+                original_y1 = float(region.get('original_y1', region['y1']))
+                original_y2 = float(region.get('original_y2', region['y2']))
+            except (KeyError, TypeError, ValueError, OverflowError):
+                raise ValidationError(_('Question-region refinements must contain numeric y1 coordinates.'))
+            if not all(math.isfinite(value) for value in (y1, original_y1, original_y2)):
+                raise ValidationError(_('A refined question-region y1 coordinate is outside the valid page bounds.'))
+            rounded_y1 = round(y1)
+            adjusted_y2 = original_y2 - (original_y1 - rounded_y1)
+            if (
+                y1 < 0
+                or rounded_y1 < 0
+                or rounded_y1 > original_y1
+                or y1 > original_y1
+                or rounded_y1 >= adjusted_y2
+                or original_y2 > page_record.height
+                or adjusted_y2 > page_record.height
+            ):
+                raise ValidationError(_('A refined question-region y1 coordinate is outside the valid page bounds.'))
+            supplied_coordinates[key] = (rounded_y1, adjusted_y2)
+
+        if set(supplied_coordinates) != set(expected_regions):
+            raise ValidationError(_('Question-region refinement must return one y1 coordinate for every region.'))
+
+        for key, region in expected_regions.items():
+            region['original_y1'] = region.get('original_y1', region['y1'])
+            region['original_y2'] = region.get('original_y2', region['y2'])
+            region['y1'], region['y2'] = supplied_coordinates[key]
+        return refined_response
 
     def _merge_page_exclusion_regions(self, page, response):
         """Replace AI zones from this analysis while retaining manual zones."""

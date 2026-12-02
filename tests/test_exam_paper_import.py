@@ -391,6 +391,29 @@ class TestExamPaperImport(TransactionCase):
 
         self.assertEqual(bounds[3], 250)
 
+    def test_scaled_ai_region_crop_uses_page_pixel_y1_and_y2(self):
+        importer = self.env['aps.exam.paper.import']
+        page = self.env['aps.exam.paper.page'].new({
+            'page_number': 1, 'width': 1000, 'height': 1500,
+        })
+        region = importer._regions_with_page_data(
+            [{'x1': 10, 'y1': 100, 'x2': 900, 'y2': 300}],
+            page, 'Q1', 1,
+            {
+                'image_width': 1000, 'image_height': 1000,
+                'coordinate_system': 'normalized_0_1000',
+            },
+            '1',
+        )[0]
+        legacy_region = dict(region)
+        legacy_region.pop('coordinate_system')
+
+        bounds = importer._crop_bounds(region, page, {}, y_adjustment=6)
+        legacy_bounds = importer._crop_bounds(legacy_region, page, {}, y_adjustment=6)
+
+        self.assertEqual((bounds[1], bounds[3]), (144, 450))
+        self.assertEqual((legacy_bounds[1], legacy_bounds[3]), (144, 450))
+
     def test_child_crop_ignores_parent_label_below_child_marker(self):
         importer = self.env['aps.exam.paper.import'].create({
             'name': 'Child crop boundary', 'resource_id': self.resource.id,
@@ -418,6 +441,51 @@ class TestExamPaperImport(TransactionCase):
 
         self.assertEqual(bounds[3], 986)
         self.assertGreater(bounds[3] - bounds[1], importer._SECTION_CROP_MIN_HEIGHT)
+
+    def test_detected_crop_boundary_uses_refined_next_section_y1(self):
+        job = self.env['aps.exam.paper.import'].create({
+            'name': 'Refined next section boundary', 'resource_id': self.resource.id,
+            'question_attachment_id': self._attachment('refined-boundary-que.pdf').id,
+            'mark_scheme_attachment_id': self._attachment('refined-boundary-rms.pdf').id,
+        })
+        page_image = self.env['ir.attachment'].create({
+            'name': 'refined-boundary-page.png', 'type': 'binary', 'datas': 'aGVsbG8=',
+            'mimetype': 'image/png',
+        })
+        page = self.env['aps.exam.paper.page'].create({
+            'import_id': job.id, 'document_type': 'question', 'page_number': 1,
+            'render_dpi': 150, 'width': 1000, 'height': 1500,
+            'attachment_id': page_image.id, 'ai_state': 'complete',
+        })
+        self.env['aps.exam.paper.section'].create({
+            'import_id': job.id, 'sequence': 2, 'source_key': '6c',
+            'display_label': 'Q6c',
+            'question_regions': [{
+                'page_number': 1, 'source_key': '6c', 'x1': 75, 'y1': 350,
+                'x2': 925, 'y2': 600, 'coordinate_system': 'pixels',
+            }],
+        })
+        detections = [{
+            'page': page,
+            'detection': {'regions': [{
+                'x1': 75, 'y1': 350, 'original_y1': 400, 'x2': 925, 'y2': 450,
+            }]},
+            'label': 'Q6c',
+            'normalised_label': '6c',
+            'source_key': '6c',
+            'hierarchy_level': 2,
+            'analysis': {'coordinate_system': 'pixels'},
+        }]
+
+        with patch.object(type(job), '_collect_page_detections', return_value=detections):
+            label_positions = job._page_label_positions('question')
+
+        bounds = job._crop_bounds(
+            {'y1': 100, 'source_key': '6b', 'detection_label': 'Q6b', 'ai_coordinate_system': 'pixels'},
+            page, label_positions, y_adjustment=6,
+        )
+
+        self.assertEqual(bounds[3], 344)
 
     def test_detected_crop_boundary_uses_manually_edited_next_section_y1(self):
         job = self.env['aps.exam.paper.import'].create({
@@ -939,6 +1007,12 @@ class TestExamPaperImport(TransactionCase):
 
         self.assertNotIn('exclude headers, footers', prompt)
 
+    def test_question_y1_refinement_prompt_is_available(self):
+        prompt = self.env['aps.exam.paper.import']._vision_question_y1_refinement_prompt()
+
+        self.assertIn('fraction numerators or superscripts', prompt)
+        self.assertIn('"refinements"', prompt)
+
     def test_answer_vision_prompt_targets_mark_scheme_sections(self):
         answer_prompt_record = self.env.ref('aps_sis.prompt_exam_import_answer_analyse')
         prompt = self.env['aps.exam.paper.import']._vision_system_prompt('mark_scheme')
@@ -1006,6 +1080,195 @@ class TestExamPaperImport(TransactionCase):
                     job._analyse_page_image(model, page)
                     payload = model._execute_logged_router_call.call_args.args[0]
                     self.assertEqual(payload['max_completion_tokens'], token_limit)
+
+    def test_question_page_refinement_reuses_cacheable_image_first_prefix(self):
+        job = self.env['aps.exam.paper.import']
+        page = MagicMock()
+        page.document_type = 'question'
+        page.page_number = 1
+        page.width = 1000
+        page.height = 1500
+        page.attachment_id.name = 'question-page.png'
+        model = MagicMock()
+        model.model_key = 'test-model'
+        model.max_completion_tokens = 1600
+        model.provider_id._is_openrouter.return_value = True
+        original_response = {
+            'detections': [{
+                'raw_label': '15',
+                'regions': [{'x1': 10, 'y1': 500, 'x2': 30, 'y2': 520}],
+            }],
+        }
+        refinement_response = {
+            'refinements': [{
+                'detection_index': 0, 'region_index': 0, 'y1': 400,
+            }],
+        }
+        model._execute_logged_router_call.side_effect = [
+            {'response_json': {}, 'log_record': False},
+            {'response_json': {}, 'log_record': False},
+        ]
+        model._extract_message_content.side_effect = ['first response', 'refinement response']
+        model._parse_router_response_json.side_effect = [original_response, refinement_response]
+
+        with (
+            patch.object(type(job), '_image_data_uri', return_value='data:image/png;base64,dGVzdA=='),
+            patch.object(type(job), '_vision_system_prompt', return_value='Analyse the page.'),
+            patch.object(
+                type(job), '_vision_question_y1_refinement_prompt',
+                return_value='Refine only the y1 coordinates.',
+            ),
+        ):
+            response, _ = job._analyse_page_image(model, page)
+            refined_response, _ = job._refine_question_region_y1(model, page, response)
+
+        first_call = model._execute_logged_router_call.call_args_list[0]
+        refinement_call = model._execute_logged_router_call.call_args_list[1]
+        first_messages = first_call.args[0]['messages']
+        refinement_messages = refinement_call.args[0]['messages']
+        self.assertEqual(first_messages, refinement_messages[:2])
+        self.assertEqual(refinement_messages[2]['role'], 'system')
+        self.assertEqual(first_messages[1]['content'][0]['type'], 'image_url')
+        self.assertEqual(first_messages[1]['content'][1]['cache_control'], {'type': 'ephemeral'})
+        self.assertEqual(first_call.kwargs['request_type'], refinement_call.kwargs['request_type'])
+        refined_region = refined_response['detections'][0]['regions'][0]
+        self.assertEqual(refined_region['y1'], 400)
+        self.assertEqual(refined_region['y2'], 420)
+        self.assertEqual(refined_region['original_y1'], 500)
+        self.assertEqual(refined_region['original_y2'], 520)
+
+        with self.assertRaises(ValidationError):
+            job._apply_question_region_y1_refinements(
+                original_response,
+                [{'detection_index': 0, 'region_index': 0, 'y1': 510}],
+                page,
+            )
+
+    def test_page_label_positions_use_refined_y1_and_keep_original_label_order(self):
+        job = self.env['aps.exam.paper.import']
+        page = self.env['aps.exam.paper.page'].new({
+            'page_number': 1, 'width': 1000, 'height': 1000,
+        })
+        detections = [{
+            'page': page,
+            'detection': {
+                'regions': [{
+                    'x1': 10, 'y1': 10, 'original_y1': 200, 'x2': 30, 'y2': 220,
+                }],
+            },
+            'label': 'Q15',
+            'normalised_label': '15',
+            'source_key': '15',
+            'hierarchy_level': 1,
+            'analysis': {'coordinate_system': 'pixels'},
+        }]
+
+        with patch.object(type(job), '_collect_page_detections', return_value=detections):
+            label_positions = job._page_label_positions('question')
+
+        self.assertEqual(label_positions[1][0]['y'], 0.01)
+        self.assertEqual(label_positions[1][0]['label_y'], 0.2)
+
+    def test_collect_page_detections_orders_by_original_y1_after_refinement(self):
+        job = self.env['aps.exam.paper.import'].create({
+            'name': 'Original label order', 'resource_id': self.resource.id,
+            'question_attachment_id': self._attachment('original-order-que.pdf').id,
+            'mark_scheme_attachment_id': self._attachment('original-order-rms.pdf').id,
+        })
+        page_image = self.env['ir.attachment'].create({
+            'name': 'original-order-page.png', 'type': 'binary', 'datas': 'aGVsbG8=',
+            'mimetype': 'image/png',
+        })
+        self.env['aps.exam.paper.page'].create({
+            'import_id': job.id, 'document_type': 'question', 'page_number': 1,
+            'render_dpi': 150, 'width': 1000, 'height': 1500,
+            'attachment_id': page_image.id, 'ai_state': 'complete',
+            'ai_response': {
+                'coordinate_system': 'pixels',
+                'detections': [
+                    {
+                        'raw_label': 'Q2', 'label_kind': 'root',
+                        'regions': [{
+                            'x1': 10, 'y1': 0, 'original_y1': 200, 'x2': 30, 'y2': 220,
+                        }],
+                    },
+                    {
+                        'raw_label': 'Q1', 'label_kind': 'root',
+                        'regions': [{'x1': 10, 'y1': 100, 'x2': 30, 'y2': 120}],
+                    },
+                ],
+            },
+        })
+
+        with patch.object(
+            type(job), '_resolve_rule_identifier',
+            return_value={
+                'source_key': 'question', 'label': 'question',
+                'root_label': 'question', 'hierarchy_level': 1,
+            },
+        ):
+            detected = job._collect_page_detections('question')
+
+        self.assertEqual([item['raw_label'] for item in detected], ['Q1', 'Q2'])
+
+    def test_refinement_skips_mark_scheme_pages(self):
+        job = self.env['aps.exam.paper.import']
+        page = MagicMock()
+        page.document_type = 'mark_scheme'
+        model = MagicMock()
+        response = {'detections': [{'raw_label': '1', 'regions': []}]}
+
+        refined_response, log_record = job._refine_question_region_y1(model, page, response)
+
+        self.assertIs(refined_response, response)
+        self.assertFalse(log_record)
+        model._execute_logged_router_call.assert_not_called()
+
+    def test_page_analysis_keeps_first_pass_when_y1_refinement_fails(self):
+        job = self.env['aps.exam.paper.import'].create({
+            'name': 'Refinement fallback', 'resource_id': self.resource.id,
+            'question_attachment_id': self._attachment('refinement-fallback-que.pdf').id,
+            'mark_scheme_attachment_id': self._attachment('refinement-fallback-rms.pdf').id,
+        })
+        page_image = self.env['ir.attachment'].create({
+            'name': 'refinement-fallback-page.png', 'type': 'binary', 'datas': 'aGVsbG8=',
+            'mimetype': 'image/png',
+        })
+        page = self.env['aps.exam.paper.page'].create({
+            'import_id': job.id, 'document_type': 'question', 'page_number': 1,
+            'render_dpi': 150, 'width': 1000, 'height': 1500,
+            'attachment_id': page_image.id,
+        })
+        run = self.env['aps.ai.run'].create({
+            'import_id': job.id,
+            'page_ids': [(6, 0, page.ids)],
+            'processor_key': 'exam_page_analysis',
+            'requested_by_id': self.env.user.id,
+            'state': 'queued',
+            'status_message': 'Queued page analysis...',
+        })
+        response = {
+            'detections': [{
+                'raw_label': '15',
+                'regions': [{'x1': 10, 'y1': 200, 'x2': 30, 'y2': 220}],
+            }],
+        }
+
+        with (
+            patch.object(type(job), '_analyse_page_image', return_value=(response, False)),
+            patch.object(
+                type(job), '_refine_question_region_y1',
+                side_effect=UserError('Refinement provider unavailable'),
+            ),
+            patch.object(type(job), '_build_sections_from_page_analysis'),
+            patch.object(type(run), '_write_progress'),
+            patch.object(type(run), '_commit_background_work'),
+        ):
+            run._process_analysis_run(job, False, 0)
+
+        self.assertEqual(page.ai_state, 'complete')
+        self.assertEqual(page.ai_response, response)
+        self.assertIn('Refinement provider unavailable', page.error_message)
 
     def test_page_analysis_persists_footer_metadata_and_clears_unreadable_values(self):
         job = self.env['aps.exam.paper.import'].create({

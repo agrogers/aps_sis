@@ -48,6 +48,48 @@ test("all Terms start selected and deselecting one activates the filter", () => 
     expect(explorer.hasActiveTermFilters).toBe(false);
 });
 
+test("saved Term selections are restored and invalid values are ignored", () => {
+    const explorer = Object.create(CourseExplorer.prototype);
+
+    expect(explorer._restoreSelectedTermNumbers(["2", "4", "4", "9"])).toEqual([
+        "2",
+        "4",
+    ]);
+    expect(explorer._restoreSelectedTermNumbers([])).toEqual([]);
+    expect(explorer._restoreSelectedTermNumbers(undefined)).toEqual(ALL_TERMS);
+});
+
+test("changing Term filters saves the selected buttons", () => {
+    const storageKey = "aps_course_explorer";
+    const previousValue = localStorage.getItem(storageKey);
+    const explorer = Object.create(CourseExplorer.prototype);
+    explorer.state = {
+        selectedTermNumbers: [...ALL_TERMS],
+        selectedSubjectId: false,
+        activeSectionId: 0,
+        sidebarCollapsed: false,
+        resourceTocCollapsed: false,
+        showTerms: true,
+    };
+    explorer._expandedIds = new Set();
+    explorer._expandedBySubject = {};
+    explorer.contentRef = { el: null };
+
+    try {
+        explorer.toggleTermFilter("1");
+
+        expect(JSON.parse(localStorage.getItem(storageKey)).selectedTermNumbers).toEqual(
+            ALL_TERMS.slice(1),
+        );
+    } finally {
+        if (previousValue === null) {
+            localStorage.removeItem(storageKey);
+        } else {
+            localStorage.setItem(storageKey, previousValue);
+        }
+    }
+});
+
 test("cohort choices use the shared method for the selected subject", async () => {
     const calls = [];
     const explorer = Object.create(CourseExplorer.prototype);
