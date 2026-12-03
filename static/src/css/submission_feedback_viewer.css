@@ -10,6 +10,10 @@
     --aps-feedback-summary-border: #e2e8f0;
 }
 
+.aps-ai-feedback-viewer > .col-12 {
+    min-width: 0;
+}
+
 .aps-ai-feedback-panel {
     height: 100%;
     border: 1px solid var(--aps-feedback-panel-border);

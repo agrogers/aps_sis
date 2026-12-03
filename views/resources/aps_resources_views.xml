@@ -635,7 +635,7 @@
                                 </div>
                                 <div class="col-12 col-md-6" invisible="not ai_feedback or ai_targeted_feedback">
                                     <div class="fw-bold mb-1">AI Feedback</div>
-                                    <field name="ai_feedback" nolabel="1" readonly="1" style="border: 1px solid #ddd; padding: 10px; border-radius: 5px;"
+                                    <field name="ai_feedback" widget="submission_feedback_viewer" options="{'show_answer': False}" nolabel="1" readonly="1" style="border: 1px solid #ddd; padding: 10px; border-radius: 5px;"
                                         invisible="not ai_feedback"/>
                                 </div>
                             </div>

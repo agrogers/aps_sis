@@ -20,6 +20,7 @@ export class SubmissionFeedbackViewer extends Component {
     static props = {
         ...standardFieldProps,
         answerField: { type: String, optional: true },
+        showAnswer: { type: Boolean, optional: true },
     };
 
     setup() {
@@ -69,6 +70,10 @@ export class SubmissionFeedbackViewer extends Component {
 
     get isTargeted() {
         return !!this.props.record.data.ai_targeted_feedback;
+    }
+
+    get showAnswer() {
+        return this.props.showAnswer !== false;
     }
 
     get answerChunks() {
@@ -415,6 +420,7 @@ export const submissionFeedbackViewerField = {
     extractProps({ options }) {
         return {
             answerField: options.answer_field || "answer",
+            showAnswer: options.show_answer !== false,
         };
     },
 };
