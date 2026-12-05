@@ -427,14 +427,15 @@ class TestExamSubmissionAnswerImport(TransactionCase):
             self._continuation('vi'),
             self._continuation('6', is_continuation=False),
             self._continuation('6', is_continuation='true'),
+            self._continuation('6', is_unanswered='true'),
         ], pages=[])
         run = self._create_run(importer)
 
         self._process_run(run, response)
 
         self.assertEqual(
-            [result['status'] for result in self._import_results(run)[:4]],
-            ['continuation_not_found', 'continuation_not_found', 'answer_invalid', 'answer_invalid'],
+            [result['status'] for result in self._import_results(run)[:5]],
+            ['continuation_not_found', 'continuation_not_found', 'answer_invalid', 'answer_invalid', 'answer_invalid'],
         )
         self.assertEqual(target.state, 'assigned')
         self.assertFalse(self._import_crops(target))
@@ -451,6 +452,259 @@ class TestExamSubmissionAnswerImport(TransactionCase):
         self.assertEqual(self._import_results(run)[0]['status'], 'ambiguous_page')
         self.assertEqual(target.state, 'assigned')
         self.assertFalse(self._import_crops(target))
+
+    def test_root_only_identifier_on_missing_page_uses_last_subquestion(self):
+        importer, section, target = self._create_import()
+        run = self._create_run(importer)
+        detection = self._continuation(
+            '6', question_identifier='Question 1', is_continuation=False,
+        )
+
+        self._process_run(run, self._mock_detection(answers=[detection], pages=['6']))
+
+        result = self._import_results(run)[0]
+        self.assertEqual(result['status'], 'applied')
+        self.assertEqual(result['section_id'], section.id)
+        self.assertEqual(result['mapping_method'], 'preceding_page')
+        self.assertEqual(result['anchor_page_number'], '5')
+        self.assertFalse(any(
+            item['status'] == 'page_not_found' for item in self._import_results(run)
+        ))
+        self.assertEqual(len(self._import_crops(target)), 1)
+
+    def test_root_only_continuation_is_appended_after_labelled_answer(self):
+        importer, section, target = self._create_import()
+        self.source_submission.answer = self.source_submission.answer * 2
+        run = self._create_run(importer)
+
+        self._process_run(run, responses=[
+            self._mock_detection(),
+            self._mock_detection(
+                answers=[self._continuation('6', question_identifier='Question 1', is_continuation=False)],
+                pages=['6'],
+            ),
+        ])
+
+        results = self._import_results(run)
+        self.assertEqual([result['section_id'] for result in results], [section.id, section.id])
+        crops = self._import_crops(target)
+        self.assertEqual(len(crops), 2)
+        self.assertLess(
+            target.answer.index('/web/image/%s' % crops[0].id),
+            target.answer.index('/web/image/%s' % crops[1].id),
+        )
+
+    def test_conflicting_root_identifier_does_not_use_preceding_question(self):
+        importer, _section, target = self._create_import()
+        run = self._create_run(importer)
+
+        self._process_run(run, self._mock_detection(
+            answers=[self._continuation('6', question_identifier='Q2', is_continuation=False)],
+            pages=['6'],
+        ))
+
+        self.assertEqual(self._import_results(run)[0]['status'], 'page_not_found')
+        self.assertFalse(self._import_crops(target))
+
+    def test_root_only_identifier_on_page_without_sections_uses_previous_page(self):
+        importer, section, target = self._create_import()
+        self._add_question_page(importer, '6')
+        run = self._create_run(importer)
+
+        self._process_run(run, self._mock_detection(
+            answers=[self._continuation('6', question_identifier='Q1', is_continuation=False)],
+            pages=['6'],
+        ))
+
+        self.assertEqual(self._import_results(run)[0]['section_id'], section.id)
+        self.assertEqual(self._import_results(run)[0]['status'], 'applied')
+        self.assertEqual(len(self._import_crops(target)), 1)
+
+    def test_root_only_continuation_does_not_guess_duplicate_anchor(self):
+        importer, _section, target = self._create_import()
+        self._add_question_page(importer, '5')
+        run = self._create_run(importer)
+
+        self._process_run(run, self._mock_detection(
+            answers=[self._continuation('6', question_identifier='Q1', is_continuation=False)],
+            pages=['6'],
+        ))
+
+        self.assertEqual(self._import_results(run)[0]['status'], 'ambiguous_page')
+        self.assertFalse(self._import_crops(target))
+
+    def test_unscanned_question_page_can_have_confirmed_blank_answer(self):
+        importer, section, target = self._create_import()
+        target.answer = False
+        run = self._create_run(importer)
+
+        self._process_run(run, self._mock_detection(
+            answers=[self._continuation('6', is_unanswered=True)], pages=['6'],
+        ))
+
+        result = self._import_results(run)[0]
+        self.assertEqual(result['section_id'], section.id)
+        self.assertEqual(result['status'], 'blank_applied')
+        self.assertIn('No Answer Submitted', target.answer)
+        self.assertEqual(target.state, 'submitted')
+        self.assertFalse(self._import_crops(target))
+
+        repeat = self._create_run(importer)
+        self._process_run(repeat, self._mock_detection(
+            answers=[self._continuation('6', is_unanswered=True)], pages=['6'],
+        ))
+        self.assertEqual(target.answer.count('No Answer Submitted'), 1)
+        self.assertEqual(self._import_results(repeat)[0]['status'], 'blank_preserved')
+
+    def test_blank_detection_preserves_existing_answer_and_missing_detection_is_not_blank(self):
+        importer, _section, target = self._create_import()
+        original_answer = target.answer
+        run = self._create_run(importer)
+
+        self._process_run(run, self._mock_detection(
+            answers=[self._continuation('6', is_unanswered=True)], pages=['6'],
+        ))
+        self.assertEqual(target.answer, original_answer)
+        self.assertEqual(target.state, 'assigned')
+        self.assertEqual(self._import_results(run)[0]['status'], 'blank_preserved')
+
+        target.answer = False
+        no_detection = self._create_run(importer)
+        self._process_run(no_detection, self._mock_detection(answers=[], pages=['6']))
+        self.assertFalse(target.answer)
+        self.assertEqual(target.state, 'assigned')
+
+    def test_blank_page_does_not_hide_work_on_another_page(self):
+        importer, _section, target = self._create_import()
+        target.answer = False
+        self.source_submission.answer = self.source_submission.answer * 2
+        run = self._create_run(importer)
+
+        self._process_run(run, responses=[
+            self._mock_detection(answers=[self._continuation('6', is_unanswered=True)], pages=['6']),
+            self._mock_detection(answers=[self._continuation('7')], pages=['7']),
+        ])
+
+        self.assertNotIn('No Answer Submitted', target.answer)
+        self.assertEqual(len(self._import_crops(target)), 1)
+        self.assertEqual(target.state, 'submitted')
+
+    def test_blank_answer_is_not_recorded_if_another_scan_fails(self):
+        importer, _section, target = self._create_import()
+        target.answer = False
+        self.source_submission.answer = self.source_submission.answer * 2
+        run = self._create_run(importer)
+
+        self._process_run(run, responses=[
+            self._mock_detection(answers=[self._continuation('6', is_unanswered=True)], pages=['6']),
+            ValueError('Vision failure'),
+        ])
+
+        self.assertFalse(target.answer)
+        self.assertEqual(target.state, 'assigned')
+        self.assertEqual(self._import_results(run)[0]['status'], 'replacement_blocked')
+
+    def test_reimport_replaces_owned_crops_preserves_manual_answer_and_size(self):
+        importer, _section, target = self._create_import()
+        manual_image = self.env['ir.attachment'].create({
+            'name': 'manual-answer.png',
+            'type': 'binary',
+            'datas': base64.b64encode(self._png_bytes()).decode('ascii'),
+            'mimetype': 'image/png',
+            'res_model': 'aps.resource.submission',
+            'res_id': target.id,
+        })
+        target.answer = '%s%s' % (target.answer or '', self._source_image_html(manual_image.id))
+        first = self._create_run(importer)
+        self._process_run(first)
+        first_crop = self._import_crops(target)[0]
+        self.assertIn('width: 25%', target.answer)
+        self.assertIn('max-width: 100%', target.answer)
+
+        second = self._create_run(importer)
+        self._process_run(second)
+
+        crops = self._import_crops(target)
+        self.assertEqual(len(crops), 2)
+        self.assertNotIn('/web/image/%s' % first_crop.id, target.answer)
+        self.assertIn('/web/image/%s' % crops[1].id, target.answer)
+        self.assertIn('/web/image/%s' % manual_image.id, target.answer)
+        self.assertIn('Existing answer.', target.answer)
+        self.assertEqual(target.answer.count('width: 25%'), 1)
+
+    def test_reimport_retains_previous_crop_when_run_ownership_is_unknown(self):
+        importer, _section, target = self._create_import()
+        first = self._create_run(importer)
+        self._process_run(first)
+        old_crop = self._import_crops(target)[0]
+        first.unlink()
+
+        repeat = self._create_run(importer)
+        self._process_run(repeat)
+
+        self.assertIn('/web/image/%s' % old_crop.id, target.answer)
+        self.assertIn('unknown ownership was retained', repeat.exam_answer_import_result_log)
+
+    def test_real_answer_replaces_imported_blank_placeholder(self):
+        importer, _section, target = self._create_import()
+        target.answer = False
+        blank = self._create_run(importer)
+        self._process_run(blank, self._mock_detection(
+            answers=[self._continuation('6', is_unanswered=True)], pages=['6'],
+        ))
+
+        written = self._create_run(importer)
+        self._process_run(written, self._mock_detection(
+            answers=[self._continuation('6')], pages=['6'],
+        ))
+
+        self.assertNotIn('No Answer Submitted', target.answer)
+        self.assertEqual(len(self._import_crops(target)), 1)
+
+    def test_blank_reimport_preserves_previous_crop(self):
+        importer, _section, target = self._create_import()
+        first = self._create_run(importer)
+        self._process_run(first)
+        original_answer = target.answer
+
+        blank = self._create_run(importer)
+        self._process_run(blank, self._mock_detection(
+            answers=[self._continuation('6', is_unanswered=True)], pages=['6'],
+        ))
+
+        self.assertEqual(target.answer, original_answer)
+        self.assertEqual(self._import_results(blank)[0]['status'], 'blank_preserved')
+
+    def test_failed_detection_prevents_replacing_previous_import(self):
+        importer, _section, target = self._create_import()
+        first = self._create_run(importer)
+        self._process_run(first)
+        original_answer = target.answer
+        self.source_submission.answer = self.source_submission.answer * 2
+        second = self._create_run(importer)
+
+        self._process_run(second, responses=[
+            self._mock_detection(),
+            ValueError('Vision failure'),
+        ])
+
+        self.assertEqual(target.answer, original_answer)
+        self.assertEqual(self._import_results(second)[0]['status'], 'replacement_blocked')
+        self.assertEqual(len(self._import_crops(target)), 1)
+
+    def test_crop_failure_on_reimport_leaves_previous_answer_intact(self):
+        importer, _section, target = self._create_import()
+        first = self._create_run(importer)
+        self._process_run(first)
+        original_answer = target.answer
+        repeat = self._create_run(importer)
+
+        with patch.object(type(importer), '_encode_webp', side_effect=UserError('WebP encoding failed')):
+            self._process_run(repeat)
+
+        self.assertEqual(target.answer, original_answer)
+        self.assertEqual(len(self._import_crops(target)), 1)
+        self.assertEqual(self._import_results(repeat)[0]['status'], 'crop_failed')
 
     def test_import_button_queues_run_for_embedded_answer_images(self):
         importer, _section, _target = self._create_import()
