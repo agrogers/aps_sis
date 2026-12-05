@@ -560,6 +560,8 @@ class APSExamPaperImportDetect(models.Model):
         """Exclude numbered answer lines that resemble root-question labels."""
         if detection.get('is_answer_space_number') is True:
             return True
+        if page.document_type != 'question':
+            return False
         if not re.fullmatch(r'\d+', raw_label) or detection.get('label_kind') not in ('root', ''):
             return False
         if (detection.get('question_summary') or '').strip():

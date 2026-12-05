@@ -1525,6 +1525,85 @@ class TestExamPaperImport(TransactionCase):
         with self.assertRaisesRegex(UserError, 'no question labels could be resolved into sections'):
             job._build_sections_from_page_analysis()
 
+    def test_numeric_mark_scheme_roots_and_parts_attach_answer_regions(self):
+        job = self.env['aps.exam.paper.import'].create({
+            'name': 'Numeric mark-scheme labels', 'resource_id': self.resource.id,
+            'question_attachment_id': self._attachment('numeric-que.pdf').id,
+            'mark_scheme_attachment_id': self._attachment('numeric-rms.pdf').id,
+        })
+        image = self.env['ir.attachment'].create({
+            'name': 'numeric-page.png', 'type': 'binary', 'datas': 'aGVsbG8=',
+            'mimetype': 'image/png',
+        })
+
+        def detection(label, kind, x1, y1, mark=None, summary=''):
+            return {
+                'raw_label': label, 'label_kind': kind, 'question_summary': summary,
+                'regions': [{'x1': x1, 'y1': y1, 'x2': x1 + 30, 'y2': y1 + 35}],
+                'visible_mark': mark, 'is_answer_space_number': False,
+            }
+
+        page_model = self.env['aps.exam.paper.page']
+        for document_type in ('question', 'mark_scheme'):
+            summary = 'Question content' if document_type == 'question' else ''
+            for page_number, labels in (
+                (1, [('1', 'root', 268, 408, None), ('(a)', 'part', 335, 407, 3),
+                     ('(b)', 'part', 335, 769, 4), ('(c)', 'part', 335, 1218, None),
+                     ('(i)', 'subpart', 434, 1218, 2), ('(ii)', 'subpart', 434, 1510, 2),
+                     ('(d)', 'part', 335, 1714, 1)]),
+                (2, [('2', 'root', 267, 406, 8), ('(a)', 'part', 334, 406, None),
+                     ('(i)', 'subpart', 438, 406, 2), ('(ii)', 'subpart', 436, 662, 2),
+                     ('(iii)', 'subpart', 432, 1094, 1), ('(b)', 'part', 334, 1259, 3)]),
+            ):
+                page_model.create({
+                    'import_id': job.id, 'document_type': document_type,
+                    'page_number': page_number, 'render_dpi': 150, 'attachment_id': image.id,
+                    'width': 2481, 'height': 3508, 'ai_state': 'complete',
+                    'ai_response': {
+                        'coordinate_system': 'pixels',
+                        'detections': [
+                            detection(label, kind, x1, y1, mark, summary)
+                            for label, kind, x1, y1, mark in labels
+                        ],
+                    },
+                })
+
+        job._build_sections_from_page_analysis()
+
+        sections = {section.source_key: section for section in job.section_ids}
+        self.assertEqual(set(sections), {
+            '1', '1/a', '1/b', '1/c', '1/c/i', '1/c/ii', '1/d',
+            '2', '2/a', '2/a/i', '2/a/ii', '2/a/iii', '2/b',
+        })
+        for key, section in sections.items():
+            with self.subTest(section=key):
+                self.assertEqual(section.answer_pages, '1' if key.startswith('1') else '2')
+                self.assertEqual(len(section.answer_regions), 1)
+                self.assertEqual(section.answer_regions[0]['source_key'], key)
+        self.assertEqual(sections['1/a'].maximum_mark, 3)
+        self.assertEqual(sections['2/a/iii'].maximum_mark, 1)
+
+    def test_answer_space_number_filter_is_limited_to_question_pages(self):
+        job = self.env['aps.exam.paper.import']
+        page_model = self.env['aps.exam.paper.page']
+        question_page = page_model.new({
+            'document_type': 'question', 'width': 2481, 'height': 3508,
+        })
+        answer_page = page_model.new({
+            'document_type': 'mark_scheme', 'width': 2481, 'height': 3508,
+        })
+        detection = {
+            'raw_label': '1', 'label_kind': 'root', 'question_summary': '',
+            'regions': [{'x1': 268, 'y1': 408, 'x2': 288, 'y2': 441}],
+            'is_answer_space_number': False,
+        }
+
+        self.assertTrue(job._is_answer_space_number(detection, '1', question_page))
+        self.assertFalse(job._is_answer_space_number(detection, '1', answer_page))
+        self.assertTrue(job._is_answer_space_number(
+            {**detection, 'is_answer_space_number': True}, '1', answer_page,
+        ))
+
     def test_question_and_mark_scheme_labels_share_canonical_keys(self):
         job = self.env['aps.exam.paper.import'].create({
             'name': 'Canonical Map Paper', 'resource_id': self.resource.id,
