@@ -21,7 +21,7 @@ class APSLearningAsset(models.Model):
     description = fields.Text(
         help=(
             'Describe the learning topic or what the image explains. '
-            'Do not include student answers or private chat details.'
+            'Do not include student answers or private chat details in shared assets.'
         ),
     )
     alt_text = fields.Char(
@@ -56,6 +56,13 @@ class APSLearningAsset(models.Model):
     generation_model = fields.Char(
         string='Generation Model',
         help='Model name recorded as provenance when AI Tutor generated this image.',
+    )
+    tutor_owner_id = fields.Many2one(
+        'res.users',
+        string='Tutor Owner',
+        index=True,
+        ondelete='cascade',
+        help='Private tutor-generated assets are visible only to this user.',
     )
     origin_model = fields.Char(
         string='Origin Model',
