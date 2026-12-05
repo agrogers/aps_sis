@@ -29,6 +29,7 @@
 		'views/resources/aps_resource_hierarchy_views.xml',
 		'views/resources/aps_resource_types_views.xml',
 		'views/resources/aps_resource_tags_views.xml',
+		'views/ai_learning_asset_views.xml',
 		'views/aps_location_views.xml',
 		'views/aps_assign_students_wizard_views.xml',
 		'views/resources/aps_resource_task_views.xml',
