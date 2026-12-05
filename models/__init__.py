@@ -1,5 +1,6 @@
 from . import aps_avatar
 from . import aps_media
+from . import ai_learning_asset
 from . import aps_time_tracking
 from . import ai_feedback_storage_mixin
 from . import ai
