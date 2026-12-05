@@ -285,6 +285,7 @@ class APSExamPaperImportAnalyse(models.Model):
             for region in (page.exclusion_regions or [])
             if isinstance(region, dict) and region.get('source') == 'manual'
         ]
+        used_ids = {str(region.get('id')) for region in manual_regions if region.get('id')}
         ai_regions = []
         for index, region in enumerate(response.get('exclusion_zones') or []):
             if not isinstance(region, dict):
@@ -298,9 +299,14 @@ class APSExamPaperImportAnalyse(models.Model):
                 and 0 <= bounds['y1'] < bounds['y2'] <= page.height
             ):
                 continue
+            zone_number = index + 1
+            while 'ai-%s' % zone_number in used_ids:
+                zone_number += 1
+            zone_id = 'ai-%s' % zone_number
+            used_ids.add(zone_id)
             ai_regions.append({
                 **bounds,
-                'id': 'ai-%s' % (index + 1),
+                'id': zone_id,
                 'source': 'ai',
                 'coordinate_system': 'pixels',
                 'confidence': region.get('confidence'),

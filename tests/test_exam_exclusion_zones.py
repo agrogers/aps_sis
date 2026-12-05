@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 from odoo.tests.common import TransactionCase
 
 
@@ -155,3 +157,54 @@ class TestExamExclusionZones(TransactionCase):
         self.assertEqual(page.exclusion_regions[0]['source'], 'manual')
         self.assertEqual(page.exclusion_regions[0]['y1'], 510)
         self.assertEqual(page.exclusion_regions[1]['source'], 'manual')
+
+        page.exclusion_regions = importer._merge_page_exclusion_regions(page, {
+            'image_width': 1000, 'image_height': 1500, 'coordinate_system': 'pixels',
+            'exclusion_zones': [{'x1': 0, 'y1': 1000, 'x2': 1000, 'y2': 1500}],
+        })
+        self.assertEqual(page.exclusion_regions[0]['id'], 'ai-1')
+        self.assertEqual(page.exclusion_regions[0]['source'], 'manual')
+        self.assertEqual(page.exclusion_regions[2]['id'], 'ai-2')
+        section.save_region_editor_exclusion_zones(page.id, page.exclusion_regions)
+
+        section.save_region_editor_exclusion_zones(page.id, [])
+        self.assertFalse(page.exclusion_regions)
+
+    def test_analysis_bottom_zone_limits_crop_on_both_document_types(self):
+        for document_type in ('question', 'mark_scheme'):
+            with self.subTest(document_type=document_type):
+                importer = self._import('bottom-zone-%s' % document_type)
+                page = self.env['aps.exam.paper.page'].create({
+                    'import_id': importer.id, 'document_type': document_type,
+                    'page_number': 1, 'render_dpi': 150, 'width': 1000, 'height': 1500,
+                    'attachment_id': self._attachment('bottom-zone-page.png').id,
+                })
+                run = self.env['aps.ai.run'].create({
+                    'import_id': importer.id, 'page_ids': [(6, 0, page.ids)],
+                    'processor_key': 'exam_page_analysis', 'requested_by_id': self.env.uid,
+                    'state': 'queued', 'status_message': 'Queued page analysis...',
+                })
+                marker = {'x1': 75, 'y1': 150, 'x2': 95, 'y2': 170}
+                response = {
+                    'image_width': 1000, 'image_height': 1500, 'coordinate_system': 'pixels',
+                    'detections': [{'raw_label': '1', 'regions': [marker]}],
+                    'exclusion_zones': [{
+                        'x1': 0, 'y1': 900, 'x2': 1000, 'y2': 1500, 'confidence': 0.9,
+                    }],
+                }
+                with (
+                    patch.object(type(importer), '_analyse_page_image', return_value=(response, False)),
+                    patch.object(type(importer), '_refine_question_region_y1', return_value=(response, False)),
+                    patch.object(type(importer), '_build_sections_from_page_analysis'),
+                    patch.object(type(run), '_write_progress'),
+                    patch.object(type(run), '_commit_background_work'),
+                ):
+                    run._process_analysis_run(importer, False, 0)
+
+                self.assertEqual(page.ai_response['detections'][0]['regions'][0], marker)
+                self.assertEqual(page.exclusion_regions[0]['y1'], 900)
+                bounds = importer._crop_bounds(
+                    {'y1': 150, 'ai_coordinate_system': 'pixels'}, page, {},
+                    exclusion_regions=page.exclusion_regions,
+                )
+                self.assertEqual(bounds[3], 900)
