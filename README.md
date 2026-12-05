@@ -110,6 +110,53 @@ target database to apply the XML records. Keep A4 certificate paper formats at
    The OCR run summary distinguishes provider calls, local cache hits, and documents
    skipped because no valid images were available.
 
+### Printing a resource Question tree
+
+On a resource form, choose **Action > Print Resource Question Tree...**.
+The wizard prints Question HTML from the root and descendants reached through
+**Linked Resources** only, using A4 portrait pages. Depth defaults to one child
+level; zero prints only the root. The leaf-only option includes only resources
+with no Linked Resources, within the selected depth.
+
+Each printed resource starts with its title in larger, bold text (not an HTML
+heading tag), kept together with the first visible Question block. The remaining
+Question content can continue across pages.
+
+Parent-specific **Custom Name** mappings apply to the selected resource and
+cascade through its linked descendants. For example, custom-naming `Q2` as `Q9`
+prints `Q9`, `Q9a.i`, and `Q9a.ii` for the root and its original `Q2` children.
+For a resource with multiple parents, the mapping for its **Main Parent** is
+used for the selected root.
+
+Enable **Show root question heading only** to show the `Q#` prefix whenever it
+changes in the printed question sequence. For example, `Q1a`, `Q2a.i`,
+`Q2a.ii`, `Q2b`, `Q5c.i`, and `Q5a` show headings **Q1**, **Q2**, **Q5**;
+repeated prefixes have no heading. The sequence is determined after depth,
+root/leaf filtering, and empty-content removal. An unrecognized first label
+keeps its full name. **Include ID#** still shows each resource's ID
+independently.
+This option defaults off and is remembered with the other wizard settings.
+
+Question images are embedded in the PDF; imported WebP images are converted to
+PNG for PDF compatibility. Identical image data is printed only at its first
+occurrence in the document, even when referenced through different attachments
+or URLs. Other Question text is retained; resources left with only empty
+formatting are skipped, but their descendants are still considered.
+Existing HTML heading elements (`h1` through `h6`) are removed from the printed
+Question content, and collapsible text blocks, including **Question Text** OCR
+disclosures, are excluded even when expanded. Stored resource content is not
+changed. The wizard also controls root inclusion, page breaks, and footer page
+numbers. **Include ID#** prints the resource's database ID at the right
+of its heading in the exact format **[ID# 12345]**, giving later LLM-assisted
+student-result processing a resource reference. It is omitted when disabled.
+Clicking **Print** saves all wizard options for the current user, including
+disabled toggles. They are restored the next time that user opens the wizard,
+even for another resource; the selected resource itself is not saved.
+
+Restart Odoo and upgrade `aps_sis` after deploying report layout changes to reload
+the QWeb template. The upgrade also loads the action, wizard, and access rights
+when installing this feature for the first time.
+
 ### Exam-import resource ordering
 
 **Build Resources** copies the reviewed section sequence to question resources and

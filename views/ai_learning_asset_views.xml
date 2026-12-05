@@ -11,6 +11,7 @@
                 <field name="subject_ids" widget="many2many_tags" optional="hide"/>
                 <field name="creation_method"/>
                 <field name="generated_at" optional="hide"/>
+                <field name="generation_cost" optional="hide" digits="[16,6]"/>
                 <field name="active" optional="hide"/>
             </list>
         </field>
@@ -42,6 +43,8 @@
                         <field name="creation_method"/>
                         <field name="generated_at" invisible="creation_method != 'ai_tutor'"/>
                         <field name="generation_model" invisible="creation_method != 'ai_tutor'"/>
+                        <field name="generation_cost" invisible="creation_method != 'ai_tutor'"/>
+                        <field name="generation_cost_basis" invisible="creation_method != 'ai_tutor'"/>
                         <field name="origin_model" groups="aps_sis.group_aps_teacher"/>
                         <field name="origin_res_id" groups="aps_sis.group_aps_teacher"/>
                     </group>

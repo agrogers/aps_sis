@@ -1,4 +1,5 @@
 from . import test_aps_resources
+from . import test_aps_resource_question_tree
 from . import test_ai_learning_asset
 from . import test_aps_resource_submission
 from . import test_dashboard_data_filters

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_aps_resource_question_tree_print_wizard_form" model="ir.ui.view">
+        <field name="name">aps.resource.question.tree.print.wizard.form</field>
+        <field name="model">aps.resource.question.tree.print.wizard</field>
+        <field name="arch" type="xml">
+            <form string="Print Resource Question Tree">
+                <field name="resource_id" invisible="1"/>
+                <group>
+                    <field name="depth_to_print"/>
+                    <field name="include_id" widget="boolean_toggle"/>
+                    <field name="include_root_question" widget="boolean_toggle"/>
+                    <field name="show_root_question_heading_only" widget="boolean_toggle"/>
+                    <field name="only_leaf_nodes" widget="boolean_toggle"/>
+                </group>
+                <group string="Page Layout">
+                    <field name="page_break_after_root" widget="boolean_toggle"/>
+                    <field name="page_break_after_each_resource" widget="boolean_toggle"/>
+                    <field name="include_page_numbers" widget="boolean_toggle"/>
+                </group>
+                <footer>
+                    <button
+                        name="action_print_report"
+                        string="Print"
+                        type="object"
+                        class="btn-primary"
+                    />
+                    <button string="Cancel" class="btn-secondary" special="cancel"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+</odoo>

@@ -21,6 +21,15 @@
         <field name="paperformat_id" ref="aps_sis.paperformat_aps_resource_print"/>
     </record>
 
+    <record id="action_report_aps_resource_question_tree" model="ir.actions.report">
+        <field name="path">apex-report-aps-resource-question-tree</field>
+        <field name="name">Resource Question Tree</field>
+        <field name="model">aps.resources</field>
+        <field name="report_type">qweb-pdf</field>
+        <field name="report_name">aps_sis.report_aps_resource_question_tree</field>
+        <field name="paperformat_id" ref="aps_sis.paperformat_aps_resource_print"/>
+    </record>
+
     <template id="report_aps_resources_print">
         <t t-call="web.basic_layout">
             <style>
@@ -78,6 +87,40 @@
                         </div>
                     </t>
                 </t>
+            </div>
+        </t>
+    </template>
+
+    <template id="report_aps_resource_question_tree">
+        <t t-call="web.html_container">
+            <div class="article">
+                <style>
+                    .resource-question-html { margin-bottom: 1em; overflow-wrap: anywhere; }
+                    .resource-question-start { page-break-inside: avoid; }
+                    .resource-question-title { font-size: 16pt; font-weight: bold; margin-bottom: 6pt; }
+                    .resource-question-heading { display: table; width: 100%; margin-bottom: 6pt; }
+                    .resource-question-heading .resource-question-title { display: table-cell; vertical-align: baseline; margin-bottom: 0; }
+                    .resource-question-id { display: table-cell; width: 1%; padding-left: 1em; font-size: 10pt; text-align: right; white-space: nowrap; vertical-align: baseline; }
+                    .resource-question-html img { max-width: 100%; height: auto; }
+                    .resource-question-html table { max-width: 100%; }
+                </style>
+                <div class="page">
+                    <t t-foreach="question_entries" t-as="entry">
+                        <t t-if="entry['page_break_before']">
+                            <div style="page-break-before: always;"></div>
+                        </t>
+                        <div class="resource-question-html">
+                            <t t-out="entry['body']"/>
+                        </div>
+                    </t>
+                </div>
+            </div>
+            <div
+                t-if="include_page_numbers"
+                class="footer resource-question-footer"
+                style="color: #666; font-size: 9pt; text-align: center;"
+            >
+                Page <span class="page"/> / <span class="topage"/>
             </div>
         </t>
     </template>

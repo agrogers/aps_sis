@@ -101,6 +101,7 @@
 		'reports/certificate_report.xml',
 		'wizard/submission_report_wizard_views.xml',
 		'wizard/aps_resource_print_wizard_views.xml',
+		'wizard/aps_resource_question_tree_print_wizard_views.xml',
 		'wizard/aps_ai_save_response_wizard_views.xml',
 		'wizard/aps_prompt_preview_wizard_views.xml',
 		'wizard/aps_chapter_tagging_wizard_views.xml',

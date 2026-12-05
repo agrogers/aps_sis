@@ -809,6 +809,16 @@
         <field name="groups_id" eval="[(4, ref('aps_sis.group_aps_teacher'))]" />
     </record>
 
+    <record id="action_print_resource_question_tree" model="ir.actions.server">
+        <field name="name">Print Resource Question Tree...</field>
+        <field name="model_id" ref="model_aps_resources"/>
+        <field name="binding_model_id" ref="model_aps_resources"/>
+        <field name="binding_view_types">form</field>
+        <field name="binding_type">action</field>
+        <field name="state">code</field>
+        <field name="code">action = records.action_print_resource_question_tree()</field>
+    </record>
+
     <!-- Server action to force update all display names -->
     <record id="action_force_update_aps_resource_display_names" model="ir.actions.server">
         <field name="path">apex-force-update-aps-resource-display-names</field>

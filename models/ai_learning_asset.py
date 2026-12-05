@@ -57,6 +57,24 @@ class APSLearningAsset(models.Model):
         string='Generation Model',
         help='Model name recorded as provenance when AI Tutor generated this image.',
     )
+    generation_cost = fields.Float(
+        string='Generation Cost',
+        digits=(16, 6),
+        readonly=True,
+        copy=False,
+        help='Provider-reported cost, or the model estimate when actual cost is unavailable.',
+    )
+    generation_cost_basis = fields.Selection(
+        [
+            ('provider_reported', 'Provider Reported'),
+            ('estimated', 'Estimated'),
+            ('unavailable', 'Unavailable'),
+        ],
+        string='Cost Basis',
+        readonly=True,
+        copy=False,
+        default='unavailable',
+    )
     tutor_owner_id = fields.Many2one(
         'res.users',
         string='Tutor Owner',

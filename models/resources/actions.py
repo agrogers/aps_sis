@@ -313,6 +313,20 @@ class APSResource(models.Model):
             'target': 'current',
         }
 
+    def action_print_resource_question_tree(self):
+        self.ensure_one()
+        return {
+            'type': 'ir.actions.act_window',
+            'name': _('Print Resource Question Tree'),
+            'res_model': 'aps.resource.question.tree.print.wizard',
+            'view_mode': 'form',
+            'view_id': self.env.ref(
+                'aps_sis.view_aps_resource_question_tree_print_wizard_form'
+            ).id,
+            'target': 'new',
+            'context': {'default_resource_id': self.id},
+        }
+
     def action_open_all_child_resources_list(self):
         """Open all descendants of this resource in a standard list/form view."""
         self.ensure_one()
