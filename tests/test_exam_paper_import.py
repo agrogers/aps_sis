@@ -4,6 +4,7 @@ import time
 from io import BytesIO
 from pathlib import Path
 from unittest.mock import MagicMock, patch
+from xml.etree import ElementTree
 
 from odoo.tests.common import TransactionCase
 
@@ -14,6 +15,8 @@ class TestExamPaperImport(TransactionCase):
     def setUp(self):
         super().setUp()
         self.resource = self.env['aps.resources'].create({'name': 'PH1-1P-202104'})
+        if not self.env['aps.resource.types'].search([('name', '=', 'Question (Past Paper)')], limit=1):
+            self.env['aps.resource.types'].create({'name': 'Question (Past Paper)'})
 
     def _attachment(self, name, content=b'%PDF-1.4'):
         return self.env['ir.attachment'].create({
@@ -1004,6 +1007,8 @@ class TestExamPaperImport(TransactionCase):
         self.assertIn('question_summary', prompt)
         self.assertIn('no more than 20 words', prompt)
         self.assertIn('Include question identifiers printed inside tables', prompt)
+        self.assertIn('unused space below the bottommost question content', prompt)
+        self.assertIn('answer lines, boxes, diagrams, marks', prompt)
 
         self.assertNotIn('exclude headers, footers', prompt)
 
@@ -1021,9 +1026,37 @@ class TestExamPaperImport(TransactionCase):
         self.assertIn('mark scheme, which is the answer document', prompt)
         self.assertIn('start of each answer section', prompt)
         self.assertIn('Set visible_mark to the explicitly printed total mark', prompt)
-        self.assertIn('Do not sum individual marking points', prompt)
+        self.assertIn('do not sum individual marking points', prompt)
         self.assertIn('"exclusion_zones"', prompt)
         self.assertIn('question_summary to an empty string', prompt)
+        self.assertIn('unused space below the bottommost answer content', prompt)
+        self.assertIn('marking guidance, diagrams, marks', prompt)
+
+    def test_analysis_prompt_upgrade_replaces_only_the_two_prompt_texts(self):
+        question = self.env.ref('aps_sis.prompt_exam_import_question_analyse')
+        answer = self.env.ref('aps_sis.prompt_exam_import_answer_analyse')
+        refinement = self.env.ref('aps_sis.prompt_exam_import_question_y1_refinement')
+        question.write({'prompt': 'Custom question prompt', 'notes': 'Custom question notes'})
+        answer.write({'prompt': 'Custom answer prompt', 'enabled': False})
+        refinement.prompt = 'Custom refinement prompt'
+        module_dir = Path(__file__).resolve().parents[1]
+        migration_path = module_dir / 'migrations' / '18.0.1.0.79' / 'post-migration.py'
+        spec = importlib.util.spec_from_file_location('aps_sis_page_prompt_migration', migration_path)
+        migration = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(migration)
+
+        migration.migrate(self.env.cr, '18.0.1.0.78')
+
+        xml = ElementTree.parse(module_dir / 'data' / 'exam_import_vision_prompts.xml')
+        for record, prompt_id in (
+            (question, 'prompt_exam_import_question_analyse'),
+            (answer, 'prompt_exam_import_answer_analyse'),
+        ):
+            expected = xml.find("./data/record[@id='%s']/field[@name='prompt']" % prompt_id).text
+            self.assertEqual(record.prompt, expected)
+        self.assertEqual(question.notes, 'Custom question notes')
+        self.assertFalse(answer.enabled)
+        self.assertEqual(refinement.prompt, 'Custom refinement prompt')
 
     def test_vision_prompt_requires_enabled_non_empty_named_record(self):
         importer = self.env['aps.exam.paper.import']
@@ -1492,6 +1525,85 @@ class TestExamPaperImport(TransactionCase):
         with self.assertRaisesRegex(UserError, 'no question labels could be resolved into sections'):
             job._build_sections_from_page_analysis()
 
+    def test_numeric_mark_scheme_roots_and_parts_attach_answer_regions(self):
+        job = self.env['aps.exam.paper.import'].create({
+            'name': 'Numeric mark-scheme labels', 'resource_id': self.resource.id,
+            'question_attachment_id': self._attachment('numeric-que.pdf').id,
+            'mark_scheme_attachment_id': self._attachment('numeric-rms.pdf').id,
+        })
+        image = self.env['ir.attachment'].create({
+            'name': 'numeric-page.png', 'type': 'binary', 'datas': 'aGVsbG8=',
+            'mimetype': 'image/png',
+        })
+
+        def detection(label, kind, x1, y1, mark=None, summary=''):
+            return {
+                'raw_label': label, 'label_kind': kind, 'question_summary': summary,
+                'regions': [{'x1': x1, 'y1': y1, 'x2': x1 + 30, 'y2': y1 + 35}],
+                'visible_mark': mark, 'is_answer_space_number': False,
+            }
+
+        page_model = self.env['aps.exam.paper.page']
+        for document_type in ('question', 'mark_scheme'):
+            summary = 'Question content' if document_type == 'question' else ''
+            for page_number, labels in (
+                (1, [('1', 'root', 268, 408, None), ('(a)', 'part', 335, 407, 3),
+                     ('(b)', 'part', 335, 769, 4), ('(c)', 'part', 335, 1218, None),
+                     ('(i)', 'subpart', 434, 1218, 2), ('(ii)', 'subpart', 434, 1510, 2),
+                     ('(d)', 'part', 335, 1714, 1)]),
+                (2, [('2', 'root', 267, 406, 8), ('(a)', 'part', 334, 406, None),
+                     ('(i)', 'subpart', 438, 406, 2), ('(ii)', 'subpart', 436, 662, 2),
+                     ('(iii)', 'subpart', 432, 1094, 1), ('(b)', 'part', 334, 1259, 3)]),
+            ):
+                page_model.create({
+                    'import_id': job.id, 'document_type': document_type,
+                    'page_number': page_number, 'render_dpi': 150, 'attachment_id': image.id,
+                    'width': 2481, 'height': 3508, 'ai_state': 'complete',
+                    'ai_response': {
+                        'coordinate_system': 'pixels',
+                        'detections': [
+                            detection(label, kind, x1, y1, mark, summary)
+                            for label, kind, x1, y1, mark in labels
+                        ],
+                    },
+                })
+
+        job._build_sections_from_page_analysis()
+
+        sections = {section.source_key: section for section in job.section_ids}
+        self.assertEqual(set(sections), {
+            '1', '1/a', '1/b', '1/c', '1/c/i', '1/c/ii', '1/d',
+            '2', '2/a', '2/a/i', '2/a/ii', '2/a/iii', '2/b',
+        })
+        for key, section in sections.items():
+            with self.subTest(section=key):
+                self.assertEqual(section.answer_pages, '1' if key.startswith('1') else '2')
+                self.assertEqual(len(section.answer_regions), 1)
+                self.assertEqual(section.answer_regions[0]['source_key'], key)
+        self.assertEqual(sections['1/a'].maximum_mark, 3)
+        self.assertEqual(sections['2/a/iii'].maximum_mark, 1)
+
+    def test_answer_space_number_filter_is_limited_to_question_pages(self):
+        job = self.env['aps.exam.paper.import']
+        page_model = self.env['aps.exam.paper.page']
+        question_page = page_model.new({
+            'document_type': 'question', 'width': 2481, 'height': 3508,
+        })
+        answer_page = page_model.new({
+            'document_type': 'mark_scheme', 'width': 2481, 'height': 3508,
+        })
+        detection = {
+            'raw_label': '1', 'label_kind': 'root', 'question_summary': '',
+            'regions': [{'x1': 268, 'y1': 408, 'x2': 288, 'y2': 441}],
+            'is_answer_space_number': False,
+        }
+
+        self.assertTrue(job._is_answer_space_number(detection, '1', question_page))
+        self.assertFalse(job._is_answer_space_number(detection, '1', answer_page))
+        self.assertTrue(job._is_answer_space_number(
+            {**detection, 'is_answer_space_number': True}, '1', answer_page,
+        ))
+
     def test_question_and_mark_scheme_labels_share_canonical_keys(self):
         job = self.env['aps.exam.paper.import'].create({
             'name': 'Canonical Map Paper', 'resource_id': self.resource.id,
@@ -1765,11 +1877,7 @@ class TestExamPaperImport(TransactionCase):
         self.assertEqual(q1.description, 'Solve the equations and show your working.')
         self.assertIn('<h1>Q1a</h1>', q1.question)
         for html in (q1.question, q1.answer):
-            self.assertEqual(html.count('data-embedded="tableOfContent"'), 1)
-            self.assertLess(
-                html.index('data-embedded="tableOfContent"'),
-                html.index('<h1>Q1a</h1>'),
-            )
+            self.assertNotIn('data-embedded="tableOfContent"', html)
         self.assertNotIn('data-embedded="tableOfContent"', child._question_from_parent())
         self.assertNotIn('data-embedded="tableOfContent"', child._answer_from_parent())
 
@@ -1778,8 +1886,8 @@ class TestExamPaperImport(TransactionCase):
         job.action_build_resources()
         self.assertEqual(q1.description, 'Teacher root description.')
         self.assertEqual(child.description, 'Teacher part description.')
-        self.assertEqual(q1.question.count('data-embedded="tableOfContent"'), 1)
-        self.assertEqual(q1.answer.count('data-embedded="tableOfContent"'), 1)
+        self.assertNotIn('data-embedded="tableOfContent"', q1.question)
+        self.assertNotIn('data-embedded="tableOfContent"', q1.answer)
 
     def test_resource_builder_preserves_root_section_order_on_build_and_rebuild(self):
         job = self.env['aps.exam.paper.import'].create({
@@ -2157,9 +2265,15 @@ class TestExamPaperImport(TransactionCase):
         with patch.object(type(job), '_build_section_image_html', return_value=''):
             job.action_build_resources()
 
-        self.assertIn(finalised_tag, self.resource.tag_ids)
+        locked_tag = self.env['aps.resource.tags'].search([
+            ('name', '=', 'State: Locked'),
+        ], limit=1)
+        self.assertTrue(locked_tag)
+        self.assertIn(locked_tag, self.resource.tag_ids)
+        self.assertNotIn(finalised_tag, self.resource.tag_ids)
         self.assertIn(existing_tag, self.resource.tag_ids)
         self.assertIn(finalised_tag, q1.tag_ids)
+        self.assertNotIn(locked_tag, q1.tag_ids)
         self.assertIn(existing_tag, q1.tag_ids)
         self.assertEqual(self.resource.has_child_resources, 'yes')
         self.assertEqual(self.resource.has_question, 'hidden')
@@ -2172,6 +2286,12 @@ class TestExamPaperImport(TransactionCase):
             child.name: child
             for child in q1.child_ids
         }
+        for html in (q1.question, q1.answer):
+            self.assertEqual(html.count('data-embedded="tableOfContent"'), 1)
+            self.assertLess(
+                html.index('data-embedded="tableOfContent"'),
+                html.index('<h1>Q1a</h1>'),
+            )
         self.assertNotIn(finalised_tag, leaves['Q1a'].tag_ids)
         for name in ('Q1a', 'Q1b', 'Q1c'):
             self.assertEqual(leaves[name].ai_action, 'mark_submission')
@@ -2222,16 +2342,8 @@ class TestExamPaperImport(TransactionCase):
         self.assertEqual(len(resource), 1)
         self.assertIn('alt="question"', resource.question)
         self.assertIn('alt="mark_scheme"', resource.answer)
-        self.assertEqual(resource.question.count('data-embedded="tableOfContent"'), 1)
-        self.assertEqual(resource.answer.count('data-embedded="tableOfContent"'), 1)
-        self.assertLess(
-            resource.question.index('data-embedded="tableOfContent"'),
-            resource.question.index('<h1>Q7</h1>'),
-        )
-        self.assertLess(
-            resource.answer.index('data-embedded="tableOfContent"'),
-            resource.answer.index('<h1>Q7</h1>'),
-        )
+        self.assertNotIn('data-embedded="tableOfContent"', resource.question)
+        self.assertNotIn('data-embedded="tableOfContent"', resource.answer)
         self.assertEqual(resource.marks, 5)
         self.assertEqual(resource.description, 'Determine the value of the unknown.')
         self.assertEqual(section.resource_id, resource)
@@ -2246,7 +2358,69 @@ class TestExamPaperImport(TransactionCase):
         self.assertTrue(resource.ai_table_of_results)
         self.assertTrue(resource.ai_targeted_feedback)
         self.assertTrue(resource.ai_analysis)
-        self.assertIn('State:Finalised', self.resource.tag_ids.mapped('name'))
+        self.assertIn('State: Locked', self.resource.tag_ids.mapped('name'))
+
+    def test_build_keeps_locked_on_paper_and_updates_toc_on_rebuild(self):
+        finalised = self.env['aps.resource.tags'].search([
+            ('name', '=', 'State:Finalised'),
+        ], limit=1) or self.env['aps.resource.tags'].create({'name': 'State:Finalised'})
+        locked = self.env['aps.resource.tags'].search([
+            ('name', '=', 'State: Locked'),
+        ], limit=1) or self.env['aps.resource.tags'].create({'name': 'State: Locked'})
+        self.resource.write({'tag_ids': [(4, finalised.id), (4, locked.id)]})
+        job = self.env['aps.exam.paper.import'].create({
+            'name': 'Rebuilt paper', 'resource_id': self.resource.id,
+            'question_attachment_id': self._attachment('rebuild-que.pdf').id,
+            'mark_scheme_attachment_id': self._attachment('rebuild-rms.pdf').id,
+        })
+        sections = self.env['aps.exam.paper.section'].create([
+            {
+                'import_id': job.id, 'sequence': sequence, 'source_key': label,
+                'display_label': label, 'root_key': 'Q1',
+            }
+            for sequence, label in enumerate(('Q1a', 'Q1b'), 1)
+        ])
+        with patch.object(type(job), '_build_section_image_html', return_value=''):
+            job.action_build_resources()
+            root = self.resource.child_ids.filtered(lambda resource: resource.name == 'Q1')
+            self.assertEqual(len(root), 1)
+            for html in (root.question, root.answer):
+                self.assertEqual(html.count('data-embedded="tableOfContent"'), 1)
+                self.assertIn('<h1>Q1a</h1>', html)
+                self.assertIn('<h1>Q1b</h1>', html)
+            self.assertIn(finalised, self.resource.tag_ids)
+            self.assertIn(locked, self.resource.tag_ids)
+            self.assertIn(finalised, root.tag_ids)
+            self.assertNotIn(locked, root.tag_ids)
+            self.assertFalse(any(locked in child.tag_ids for child in root.child_ids))
+
+            sections[1].include_resource = False
+            job.action_build_resources()
+            for html in (root.question, root.answer):
+                self.assertNotIn('data-embedded="tableOfContent"', html)
+                self.assertIn('<h1>Q1a</h1>', html)
+                self.assertNotIn('<h1>Q1b</h1>', html)
+
+    def test_build_with_no_appended_headings_has_no_toc(self):
+        job = self.env['aps.exam.paper.import'].create({
+            'name': 'Duplicate root markers', 'resource_id': self.resource.id,
+            'question_attachment_id': self._attachment('roots-que.pdf').id,
+            'mark_scheme_attachment_id': self._attachment('roots-rms.pdf').id,
+        })
+        self.env['aps.exam.paper.section'].create([
+            {
+                'import_id': job.id, 'sequence': sequence, 'source_key': source_key,
+                'display_label': 'Q1', 'root_key': 'Q1',
+            }
+            for sequence, source_key in ((1, 'root-1'), (2, 'root-2'))
+        ])
+        with patch.object(type(job), '_build_section_image_html', return_value=''):
+            job._build_resources()
+        root = self.resource.child_ids.filtered(lambda resource: resource.name == 'Q1')
+        self.assertEqual(len(root), 1)
+        for html in (root.question, root.answer):
+            self.assertNotIn('data-embedded="tableOfContent"', html or '')
+            self.assertNotIn('<h1', html or '')
 
     def test_image_sections_do_not_have_text_fields(self):
         job = self.env['aps.exam.paper.import'].create({

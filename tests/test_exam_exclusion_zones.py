@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 from odoo.tests.common import TransactionCase
 
 
@@ -123,6 +125,77 @@ class TestExamExclusionZones(TransactionCase):
         self.assertEqual(refreshed[1]['y1'], 500)
         self.assertIn('"exclusion_zones"', importer._vision_system_prompt('mark_scheme'))
 
+    def test_bottom_zone_offset_uses_rendered_pixels_without_accumulating(self):
+        importer = self._import('bottom-zone-offset')
+        manual_region = {
+            'id': 'manual-1', 'source': 'manual', 'coordinate_system': 'pixels',
+            'x1': 0, 'y1': 1000, 'x2': 1000, 'y2': 1500,
+        }
+        for height in (1500, 3000):
+            with self.subTest(page_height=height):
+                page = self.env['aps.exam.paper.page'].new({
+                    'page_number': 1, 'width': 1000, 'height': height,
+                    'exclusion_regions': [manual_region],
+                })
+                response = {
+                    'image_width': 1000, 'image_height': height,
+                    'coordinate_system': 'pixels',
+                    'exclusion_zones': [
+                        {'x1': 0, 'y1': 500, 'x2': 1000, 'y2': height},
+                        {'x1': 0, 'y1': 300, 'x2': 1000, 'y2': 400},
+                        {'x1': 1, 'y1': 500, 'x2': 1000, 'y2': height},
+                        {'x1': 0, 'y1': 500, 'x2': 999, 'y2': height},
+                        {'x1': 5, 'y1': 500, 'x2': 995, 'y2': height - 5},
+                        {'x1': 6, 'y1': 500, 'x2': 1000, 'y2': height},
+                        {'x1': 0, 'y1': 500, 'x2': 994, 'y2': height},
+                        {'x1': 0, 'y1': 500, 'x2': 1000, 'y2': height - 6},
+                        {'x1': 0, 'y1': height - 10, 'x2': 1000, 'y2': height},
+                        {'x1': 0, 'y1': height - 11, 'x2': 1000, 'y2': height},
+                    ],
+                }
+                page.exclusion_regions = importer._merge_page_exclusion_regions(page, response)
+                self.assertEqual(page.exclusion_regions[0], manual_region)
+                self.assertEqual(
+                    [zone['y1'] for zone in page.exclusion_regions[1:]],
+                    [510, 300, 510, 510, 510, 500, 500, 500, height - 10, height - 1],
+                )
+                refreshed = importer._merge_page_exclusion_regions(page, response)
+                self.assertEqual(refreshed, page.exclusion_regions)
+                self.assertEqual(response['exclusion_zones'][0]['y1'], 500)
+
+    def test_bottom_zone_offset_for_one_pixel_inset(self):
+        importer = self._import('one-pixel-inset')
+        page = self.env['aps.exam.paper.page'].new({
+            'page_number': 1, 'width': 2481, 'height': 3508, 'exclusion_regions': [],
+        })
+        zones = importer._merge_page_exclusion_regions(page, {
+            'coordinate_system': 'pixels',
+            'image_width': 2481, 'image_height': 3508,
+            'exclusion_zones': [{'x1': 0, 'y1': 2996, 'x2': 2480, 'y2': 3507}],
+        })
+        self.assertEqual(
+            (zones[0]['x1'], zones[0]['y1'], zones[0]['x2'], zones[0]['y2']),
+            (0, 3006, 2480, 3507),
+        )
+        bounds = importer._crop_bounds(
+            {'y1': 2431, 'ai_coordinate_system': 'pixels'}, page, {},
+            y_adjustment=6, exclusion_regions=zones,
+        )
+        self.assertEqual(bounds[3], 2992)
+
+    def test_bottom_zone_offset_after_normalized_coordinate_conversion(self):
+        importer = self._import('normalized-bottom-zone')
+        page = self.env['aps.exam.paper.page'].new({
+            'page_number': 1, 'width': 1000, 'height': 1500, 'exclusion_regions': [],
+        })
+        zones = importer._merge_page_exclusion_regions(page, {
+            'coordinate_system': 'normalized',
+            'image_width': 1000, 'image_height': 1500,
+            'exclusion_zones': [{'x1': 0, 'y1': 0.6, 'x2': 1, 'y2': 1}],
+        })
+        self.assertEqual((zones[0]['x1'], zones[0]['y1'], zones[0]['x2'], zones[0]['y2']),
+                         (0, 910, 1000, 1500))
+
     def test_section_editor_shows_and_saves_page_exclusion_zones(self):
         importer = self._import('editor-zone')
         page = self.env['aps.exam.paper.page'].create({
@@ -155,3 +228,60 @@ class TestExamExclusionZones(TransactionCase):
         self.assertEqual(page.exclusion_regions[0]['source'], 'manual')
         self.assertEqual(page.exclusion_regions[0]['y1'], 510)
         self.assertEqual(page.exclusion_regions[1]['source'], 'manual')
+
+        page.exclusion_regions = importer._merge_page_exclusion_regions(page, {
+            'image_width': 1000, 'image_height': 1500, 'coordinate_system': 'pixels',
+            'exclusion_zones': [{'x1': 0, 'y1': 1000, 'x2': 1000, 'y2': 1500}],
+        })
+        self.assertEqual(page.exclusion_regions[0]['id'], 'ai-1')
+        self.assertEqual(page.exclusion_regions[0]['source'], 'manual')
+        self.assertEqual(page.exclusion_regions[2]['id'], 'ai-2')
+        section.save_region_editor_exclusion_zones(page.id, page.exclusion_regions)
+
+        section.save_region_editor_exclusion_zones(page.id, [])
+        self.assertFalse(page.exclusion_regions)
+
+    def test_analysis_bottom_zone_limits_crop_on_both_document_types(self):
+        for document_type in ('question', 'mark_scheme'):
+            with self.subTest(document_type=document_type):
+                importer = self._import('bottom-zone-%s' % document_type)
+                page = self.env['aps.exam.paper.page'].create({
+                    'import_id': importer.id, 'document_type': document_type,
+                    'page_number': 1, 'render_dpi': 150, 'width': 1000, 'height': 1500,
+                    'attachment_id': self._attachment('bottom-zone-page.png').id,
+                })
+                run = self.env['aps.ai.run'].create({
+                    'import_id': importer.id, 'page_ids': [(6, 0, page.ids)],
+                    'processor_key': 'exam_page_analysis', 'requested_by_id': self.env.uid,
+                    'state': 'queued', 'status_message': 'Queued page analysis...',
+                })
+                marker = {'x1': 75, 'y1': 150, 'x2': 95, 'y2': 170}
+                response = {
+                    'image_width': 1000, 'image_height': 1500, 'coordinate_system': 'pixels',
+                    'detections': [{'raw_label': '1', 'regions': [marker]}],
+                    'exclusion_zones': [{
+                        'x1': 0, 'y1': 900, 'x2': 1000, 'y2': 1500, 'confidence': 0.9,
+                    }],
+                }
+                with (
+                    patch.object(type(importer), '_analyse_page_image', return_value=(response, False)),
+                    patch.object(type(importer), '_refine_question_region_y1', return_value=(response, False)),
+                    patch.object(type(importer), '_build_sections_from_page_analysis'),
+                    patch.object(type(run), '_write_progress'),
+                    patch.object(type(run), '_commit_background_work'),
+                ):
+                    run._process_analysis_run(importer, False, 0)
+
+                self.assertEqual(page.ai_response['detections'][0]['regions'][0], marker)
+                self.assertEqual(page.ai_response['exclusion_zones'][0]['y1'], 900)
+                self.assertEqual(page.exclusion_regions[0]['y1'], 910)
+                bounds = importer._crop_bounds(
+                    {'y1': 150, 'ai_coordinate_system': 'pixels'}, page, {},
+                    exclusion_regions=page.exclusion_regions,
+                )
+                self.assertEqual(bounds[3], 910)
+                adjusted_bounds = importer._crop_bounds(
+                    {'y1': 150, 'ai_coordinate_system': 'pixels'}, page, {},
+                    y_adjustment=6, exclusion_regions=page.exclusion_regions,
+                )
+                self.assertEqual(adjusted_bounds[3], 904)

@@ -21,6 +21,8 @@ class APSExamPaperImportAnalyse(models.Model):
         'mark_scheme': 'Exam Import Answer Analyse',
     }
     _EXAM_QUESTION_Y1_REFINEMENT_PROMPT_NAME = 'Exam Import Question Y1 Refinement'
+    _BOTTOM_EXCLUSION_Y_OFFSET = 10
+    _BOTTOM_EXCLUSION_EDGE_TOLERANCE = 5
 
     @staticmethod
     def _normalise_page_metadata(value):
@@ -285,6 +287,7 @@ class APSExamPaperImportAnalyse(models.Model):
             for region in (page.exclusion_regions or [])
             if isinstance(region, dict) and region.get('source') == 'manual'
         ]
+        used_ids = {str(region.get('id')) for region in manual_regions if region.get('id')}
         ai_regions = []
         for index, region in enumerate(response.get('exclusion_zones') or []):
             if not isinstance(region, dict):
@@ -298,9 +301,21 @@ class APSExamPaperImportAnalyse(models.Model):
                 and 0 <= bounds['y1'] < bounds['y2'] <= page.height
             ):
                 continue
+            if (
+                bounds['x1'] <= self._BOTTOM_EXCLUSION_EDGE_TOLERANCE
+                and bounds['x2'] >= page.width - self._BOTTOM_EXCLUSION_EDGE_TOLERANCE
+                and bounds['y2'] >= page.height - self._BOTTOM_EXCLUSION_EDGE_TOLERANCE
+                and bounds['y1'] + self._BOTTOM_EXCLUSION_Y_OFFSET < bounds['y2']
+            ):
+                bounds['y1'] += self._BOTTOM_EXCLUSION_Y_OFFSET
+            zone_number = index + 1
+            while 'ai-%s' % zone_number in used_ids:
+                zone_number += 1
+            zone_id = 'ai-%s' % zone_number
+            used_ids.add(zone_id)
             ai_regions.append({
                 **bounds,
-                'id': 'ai-%s' % (index + 1),
+                'id': zone_id,
                 'source': 'ai',
                 'coordinate_system': 'pixels',
                 'confidence': region.get('confidence'),

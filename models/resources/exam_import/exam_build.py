@@ -701,6 +701,13 @@ class APSExamPaperImportBuild(models.Model):
             finalised_tag = self.env['aps.resource.tags'].create({
                 'name': 'State:Finalised',
             })
+        locked_tag = self.env['aps.resource.tags'].search([
+            ('name', '=', 'State: Locked'),
+        ], limit=1)
+        if not locked_tag:
+            locked_tag = self.env['aps.resource.tags'].create({
+                'name': 'State: Locked',
+            })
         roots = {}
         created_resource_count = 0
         reused_resource_count = 0
@@ -735,8 +742,8 @@ class APSExamPaperImportBuild(models.Model):
                 '<div data-embedded="tableOfContent" '
                 'data-oe-protected="true" contenteditable="false"></div>'
             )
-            headings = [toc_placeholder]
-            answers = [toc_placeholder]
+            headings = []
+            answers = []
             total_marks = 0.0
             root_pages = set()
             root_regions = []
@@ -829,6 +836,9 @@ class APSExamPaperImportBuild(models.Model):
                 section.write({'resource_key': str(child.id)})
 
             root_has_children = bool(root.child_ids)
+            if len(headings) >= 2:
+                headings.insert(0, toc_placeholder)
+                answers.insert(0, toc_placeholder)
             root_values = {
                 'has_child_resources': 'yes' if root_has_children else 'no',
                 'has_question': 'hidden' if root_has_children else 'yes',
@@ -857,7 +867,7 @@ class APSExamPaperImportBuild(models.Model):
         self.resource_id.write({
             'has_child_resources': 'yes',
             'has_question': 'hidden',
-            'tag_ids': self._finalised_tag_commands(self.resource_id, finalised_tag),
+            'tag_ids': [(4, locked_tag.id)],
         })
         self.write({'state': 'building', 'progress': 80})
         return self._notification(
@@ -902,6 +912,9 @@ class APSExamPaperImportBuild(models.Model):
             'has_answer': 'no',
             'category': 'mandatory',
         }
-        if tag_ids:
-            values['tag_ids'] = [(6, 0, tag_ids.ids)]
+        if tag_ids is None:
+            tag_ids = parent.tag_ids.filtered(
+                lambda tag: ''.join((tag.name or '').casefold().split()) != 'state:locked'
+            )
+        values['tag_ids'] = [(6, 0, tag_ids.ids)]
         return self.env['aps.resources'].create(values)

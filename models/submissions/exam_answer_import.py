@@ -8,8 +8,11 @@ import time
 from html import escape
 from io import BytesIO
 
+from lxml import html
+
 from odoo import _, api, fields, models
 from odoo.exceptions import AccessError, UserError, ValidationError
+from odoo.tools import is_html_empty
 
 _logger = logging.getLogger(__name__)
 
@@ -173,9 +176,10 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
     def _detect_exam_answer_regions(self, model, prompt, image):
         user_text = _(
             'Analyze this student exam scan. The image is exactly %(width)s by %(height)s pixels. '
-            'Detect every visible student response and report each answer bounding rectangle in pixel '
-            'coordinates relative to this exact image. Include all printed page numbers visible in the '
-            'image, even if a page has no detected answer.'
+            'Detect every visible student response and explicitly confirmed blank answer area. '
+            'Report bounding rectangles for written responses in pixel coordinates relative to this exact '
+            'image. Include all printed page numbers visible in the image, even if a page has no '
+            'detected answer.'
         ) % {
             'width': image['width'],
             'height': image['height'],
@@ -230,6 +234,11 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
     @staticmethod
     def _normalise_exam_identifier(value):
         return re.sub(r'[^a-z0-9]+', '', (value or '').casefold())
+
+    @staticmethod
+    def _exam_root_number(value):
+        match = re.fullmatch(r'\s*(?:q(?:uestion)?\s*)?0*(\d+)\s*', value or '', re.I)
+        return str(int(match.group(1))) if match else False
 
     @staticmethod
     def _exam_section_parent_identifier_context(section, importer):
@@ -504,6 +513,10 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
             'no_sections': _('No imported question resources exist on this page'),
             'no_answers': _('No answer regions were returned'),
             'pending': _('Matched; waiting to add crop'),
+            'pending_blank': _('Matched; waiting to record an unanswered question'),
+            'blank_applied': _('No answer submitted'),
+            'blank_preserved': _('Existing answer preserved'),
+            'replacement_blocked': _('Import not applied'),
         }
         source = _('Image %s') % result.get('image_number', '?')
         page = result.get('page_number') or _('unknown page')
@@ -549,22 +562,25 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
         page_number = detection.get('printed_page_number')
         question_identifier = detection.get('question_identifier')
         is_continuation = detection.get('is_continuation', False)
+        is_unanswered = detection.get('is_unanswered', False)
         result.update({
             'page_number': str(page_number or ''),
             'question_identifier': str(question_identifier or ''),
             'is_continuation': is_continuation,
+            'is_unanswered': is_unanswered,
         })
         has_identifier = isinstance(question_identifier, str) and bool(question_identifier.strip())
         if (
             not self._normalise_exam_page_number(page_number)
             or not isinstance(is_continuation, bool)
+            or not isinstance(is_unanswered, bool)
             or (not has_identifier and not (
                 is_continuation and question_identifier in (None, '')
             ))
         ):
             result['detail'] = _(
-                'A printed page number and question identifier are required, '
-                'unless an unlabelled answer is explicitly marked as a continuation.'
+                'The printed page number, question identifier or boolean flags are invalid. '
+                'An unlabelled answer must be explicitly marked as a continuation.'
             )
             return result, False
 
@@ -573,6 +589,41 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
                 importer, page_number, question_identifier.strip(), identifier_rules,
             )
             result['mapping_method'] = 'page_identifier'
+            root_number = self._exam_root_number(question_identifier)
+            current_page_has_sections = page and any(
+                self._exam_section_regions_on_page(section, page)
+                for section in importer.section_ids
+            )
+            if (
+                root_number
+                and mapping_error in ('page_not_found', 'question_not_found')
+                and (mapping_error == 'page_not_found' or is_continuation or not current_page_has_sections)
+            ):
+                owners, continuation_error, anchor, method = self._find_exam_continuation_section(
+                    importer, page_number,
+                )
+                if (
+                    len(owners) == 1
+                    and root_number == self._exam_root_number(
+                        owners.root_key or owners.source_key.split('/')[0]
+                    )
+                ):
+                    sections, mapping_error, page = owners, continuation_error, anchor
+                    result.update({
+                        'mapping_method': method,
+                        'anchor_page_number': anchor.printed_page_number if anchor else False,
+                        'question_identifier': owners.display_label,
+                        'is_continuation': True,
+                    })
+                elif len(owners) > 1 and any(
+                    root_number == self._exam_root_number(
+                        owner.root_key or owner.source_key.split('/')[0]
+                    )
+                    for owner in owners
+                ):
+                    sections, mapping_error, page = owners, 'ambiguous_continuation', anchor
+                elif continuation_error == 'ambiguous_page':
+                    sections, mapping_error, page = owners, continuation_error, anchor
         else:
             sections, mapping_error, page, method = self._find_exam_continuation_section(
                 importer, page_number,
@@ -590,6 +641,9 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
         result['section_id'] = section.id
         if not has_identifier:
             result['question_identifier'] = section.display_label
+        if is_unanswered:
+            result['status'] = 'pending_blank'
+            return result, section
         try:
             result['bounds'] = self._validate_exam_answer_bounds(detection, image)
         except ValidationError as error:
@@ -600,69 +654,203 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
         result['status'] = 'pending'
         return result, section
 
-    def _apply_exam_answer_crop(self, run, image, image_number, answer_number, result, section):
-        bounds = result['bounds']
+    def _exam_answer_import_owned_content(self, target, section):
+        self.ensure_one()
+        runs = self.env['aps.ai.run'].sudo().search([
+            ('submission_id', '=', self.id),
+            ('import_id', '=', section.import_id.id),
+            ('processor_key', '=', _EXAM_ANSWER_IMPORT_PROCESSOR),
+        ])
+        run_ids = set(runs.ids)
+        attachments = self.env['ir.attachment'].sudo().search([
+            ('res_model', '=', 'aps.resource.submission'),
+            ('res_id', '=', target.id),
+            ('description', 'like', 'aps_exam_submission_answer_import:%'),
+        ])
+        owned_ids = set()
+        candidate_ids = {}
+        for attachment in attachments:
+            match = re.fullmatch(
+                r'aps_exam_submission_answer_import:(\d+):(\d+):\d+',
+                attachment.description or '',
+            )
+            if match:
+                previous_run_id, previous_section_id = int(match.group(1)), int(match.group(2))
+                if previous_section_id == section.id or previous_run_id in run_ids:
+                    candidate_ids[attachment.id] = (previous_run_id, previous_section_id)
+                    if previous_run_id in run_ids and previous_section_id == section.id:
+                        owned_ids.add(attachment.id)
+        existing_run_ids = set(self.env['aps.ai.run'].sudo().browse(
+            [run_id for run_id, _section_id in candidate_ids.values()]
+        ).exists().ids)
+        uncertain_ids = {
+            attachment_id for attachment_id, (run_id, section_id) in candidate_ids.items()
+            if run_id not in existing_run_ids or (run_id in run_ids and section_id != section.id)
+        }
+        return owned_ids, uncertain_ids
+
+    def _exam_answer_without_imported_content(self, answer, owned_ids, uncertain_ids, section):
+        root = html.fragment_fromstring(str(answer or ''), create_parent='div')
+        removed = False
+        uncertain = False
+        for image in root.xpath('.//img[@src]'):
+            match = re.fullmatch(r'/web/image/(\d+)(?:\?.*)?', image.get('src', ''))
+            if not match:
+                continue
+            attachment_id = int(match.group(1))
+            if attachment_id in uncertain_ids:
+                uncertain = True
+            if attachment_id not in owned_ids:
+                continue
+            parent = image.getparent()
+            image.drop_tree()
+            if parent.tag == 'p' and not len(parent) and not (parent.text or '').strip():
+                parent.drop_tree()
+            removed = True
+        for node in root.xpath('.//p[contains(concat(" ", normalize-space(@class), " "), '
+                               '" aps-exam-answer-import-blank ")]'):
+            if (
+                node.get('data-res_id') == str(self.id)
+                and node.get('data-id') == str(section.id)
+                and ''.join(node.itertext()).strip() == _('No Answer Submitted')
+            ):
+                node.drop_tree()
+                removed = True
+        value = escape(root.text or '') + ''.join(
+            html.tostring(child, encoding='unicode', method='html') for child in root
+        )
+        return value, removed, uncertain
+
+    def _apply_exam_answer_group(self, run, items, image_tags, image_fingerprints, safe_to_replace):
+        section = items[0]['section']
+        results = [item['result'] for item in items]
         targets, target_error = self._find_exam_question_submission(section)
         if target_error:
-            result['status'] = target_error
-            result['detail'] = _('Question resource: %s') % section.resource_id.display_name
+            for result in results:
+                result['status'] = target_error
+                result['detail'] = _('Question resource: %s') % section.resource_id.display_name
             return
 
         target = targets[0].with_user(self.env.uid)
-        result['submission_id'] = target.id
-        attachment = self.env['ir.attachment']
+        for result in results:
+            result['submission_id'] = target.id
+        written = [item for item in items if not item['result']['is_unanswered']]
+        if not written:
+            if not is_html_empty(target.answer):
+                for result in results:
+                    result.update({
+                        'status': 'blank_preserved',
+                        'detail': _('The submission already contains an answer.'),
+                    })
+                return
+            if not safe_to_replace:
+                for result in results:
+                    result.update({
+                        'status': 'replacement_blocked',
+                        'detail': _('An image or answer could not be reliably processed; no blank answer was recorded.'),
+                    })
+                return
+            placeholder = (
+                '<p class="aps-exam-answer-import-blank" data-res_id="%s" data-id="%s">%s</p>'
+                % (self.id, section.id, escape(_('No Answer Submitted')))
+            )
+            try:
+                with self.env.cr.savepoint():
+                    target.write({
+                        'answer': placeholder,
+                        'state': 'submitted',
+                        'auto_score': target.auto_score,
+                    })
+            except Exception as error:
+                _logger.exception('Failed to record a blank exam answer for submission %s', target.id)
+                for result in results:
+                    result.update({'status': 'crop_failed', 'detail': str(error)})
+                return
+            for result in results:
+                result.update({'status': 'blank_applied', 'detail': _('Recorded on %s.') % target.display_name})
+            return
+
         try:
             from PIL import Image
         except ImportError as error:
-            result['status'] = 'crop_failed'
-            result['detail'] = _('Image cropping requires the Pillow package.')
+            for result in results:
+                result.update({'status': 'crop_failed', 'detail': str(error)})
             return
 
         try:
             with self.env.cr.savepoint():
-                with Image.open(BytesIO(image['bytes'])) as source:
-                    crop = source.crop((
-                        bounds['x1'], bounds['y1'], bounds['x2'], bounds['y2'],
-                    ))
-                    try:
-                        crop_bytes = section.import_id._encode_webp(crop)
-                    finally:
-                        crop.close()
+                owned_ids, uncertain_ids = self._exam_answer_import_owned_content(target, section)
+                answer_html, removed, uncertain = self._exam_answer_without_imported_content(
+                    target.answer, owned_ids, uncertain_ids, section,
+                )
+                if removed and not safe_to_replace:
+                    for result in results:
+                        result.update({
+                            'status': 'replacement_blocked',
+                            'detail': _('An image or answer could not be reliably processed; existing import retained.'),
+                        })
+                    return
 
-                attachment = self.env['ir.attachment'].create({
-                    'name': 'student-answer-%s-%s-%s.webp' % (
-                        run.id, image_number, answer_number,
-                    ),
-                    'type': 'binary',
-                    'datas': base64.b64encode(crop_bytes).decode('ascii'),
-                    'mimetype': 'image/webp',
-                    'res_model': 'aps.resource.submission',
-                    'res_id': target.id,
-                    'description': 'aps_exam_submission_answer_import:%s:%s:%s' % (
-                        run.id, section.id, answer_number,
-                    ),
-                })
-                image_html = (
-                    '<p><img src="/web/image/%s" class="img-fluid" '
-                    'alt="%s"></img></p>'
-                ) % (attachment.id, escape(section.display_label or result['question_identifier']))
-                answer_html = '%s%s' % ((target.answer or ''), image_html)
+                image_html = []
+                for item in written:
+                    image_number = item['image_number']
+                    answer_number = item['answer_number']
+                    result = item['result']
+                    image = self._prepare_exam_answer_image(image_tags[image_number - 1])
+                    if hashlib.sha256(image['bytes']).hexdigest() != image_fingerprints[image_number]:
+                        raise ValidationError(_('The embedded image changed after answer detection.'))
+                    bounds = self._validate_exam_answer_bounds({'bbox': result['bounds']}, image)
+                    with Image.open(BytesIO(image['bytes'])) as source:
+                        crop = source.crop((
+                            bounds['x1'], bounds['y1'], bounds['x2'], bounds['y2'],
+                        ))
+                        try:
+                            crop_bytes = section.import_id._encode_webp(crop)
+                        finally:
+                            crop.close()
+                    attachment = self.env['ir.attachment'].create({
+                        'name': 'student-answer-%s-%s-%s.webp' % (
+                            run.id, image_number, answer_number,
+                        ),
+                        'type': 'binary',
+                        'datas': base64.b64encode(crop_bytes).decode('ascii'),
+                        'mimetype': 'image/webp',
+                        'res_model': 'aps.resource.submission',
+                        'res_id': target.id,
+                        'description': 'aps_exam_submission_answer_import:%s:%s:%s' % (
+                            run.id, section.id, answer_number,
+                        ),
+                    })
+                    image_html.append(
+                        '<p><img src="/web/image/%s" class="img-fluid" '
+                        'style="max-width: 100%%; width: 25%%;" alt="%s"></img></p>'
+                        % (attachment.id, escape(section.display_label or result['question_identifier']))
+                    )
                 target.write({
-                    'answer': answer_html,
+                    'answer': answer_html + ''.join(image_html),
                     'state': 'submitted',
                     'auto_score': target.auto_score,
                 })
         except Exception as error:
             _logger.exception(
-                'Failed to crop or apply exam answer image %s, answer %s, submission %s',
-                image_number, answer_number, target.id,
+                'Failed to crop or apply exam answers for section %s, submission %s',
+                section.id, target.id,
             )
-            result['status'] = 'crop_failed'
-            result['detail'] = str(error)
+            for result in results:
+                result.update({'status': 'crop_failed', 'detail': str(error)})
             return
 
-        result['status'] = 'applied'
-        result['detail'] = _('Added to %s.') % target.display_name
+        for result in results:
+            if result['is_unanswered']:
+                result.update({
+                    'status': 'blank_preserved',
+                    'detail': _('Student work was detected on another page.'),
+                })
+            else:
+                detail = _('Added to %s.') % target.display_name
+                if uncertain:
+                    detail += ' ' + _('A previous crop with unknown ownership was retained.')
+                result.update({'status': 'applied', 'detail': detail})
 
     def _exam_answer_crop_sort_key(self, pending):
         result = pending['result']
@@ -670,7 +858,7 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
         return (
             0 if page.isdecimal() else 1,
             int(page) if page.isdecimal() else page,
-            result['bounds']['y1'],
+            result.get('bounds', {}).get('y1', 0),
             pending['image_number'],
             pending['answer_number'],
         )
@@ -701,7 +889,7 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
         pages_detected = set()
         sections_detected_by_page = {}
         continuation_pages = set()
-        pending_crops = []
+        pending_answers = []
         image_fingerprints = {}
         identifier_rules = self.env['aps.exam.paper.question.identifier'].search(
             [('active', '=', True)],
@@ -709,7 +897,6 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
         )
         image_count = len(image_tags)
         ai_responses = 0
-        applied_count = 0
         prompt_tokens = 0
         completion_tokens = 0
         estimated_cost = 0.0
@@ -810,8 +997,8 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
                     sections_detected_by_page.setdefault(page_key, set()).add(section.id)
                     if result.get('is_continuation'):
                         continuation_pages.add(page_key)
-                if result['status'] == 'pending':
-                    pending_crops.append({
+                if result['status'] in ('pending', 'pending_blank'):
+                    pending_answers.append({
                         'image_number': image_number,
                         'answer_number': answer_number,
                         'result': result,
@@ -839,10 +1026,13 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
                     'exam_answer_import_result_log': self._format_exam_answer_import_log(results),
                 })
 
-        prepared_image_number = None
-        prepared_image = None
-        preparation_error = None
-        for pending in sorted(pending_crops, key=self._exam_answer_crop_sort_key):
+        safe_to_replace = all(
+            result['status'] in ('pending', 'pending_blank') for result in results
+        )
+        answer_groups = {}
+        for pending in sorted(pending_answers, key=self._exam_answer_crop_sort_key):
+            answer_groups.setdefault(pending['section'].id, []).append(pending)
+        for items in answer_groups.values():
             self.invalidate_recordset(['answer'])
             if self._get_exam_answer_import_fingerprint() != run.fingerprint:
                 run._write_progress({
@@ -854,43 +1044,19 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
                     'duration_ms': int((time.perf_counter() - started_perf) * 1000),
                 })
                 return
-            image_number = pending['image_number']
-            result = pending['result']
-            if image_number != prepared_image_number:
-                prepared_image_number = image_number
-                prepared_image = None
-                preparation_error = None
-                try:
-                    prepared_image = self._prepare_exam_answer_image(image_tags[image_number - 1])
-                    if hashlib.sha256(prepared_image['bytes']).hexdigest() != image_fingerprints[image_number]:
-                        raise ValidationError(_('The embedded image changed after answer detection.'))
-                except Exception as error:
-                    _logger.exception(
-                        'Could not reread exam answer image %s for submission %s',
-                        image_number, self.id,
-                    )
-                    preparation_error = str(error)
-            if preparation_error:
-                result.update({'status': 'image_failed', 'detail': preparation_error})
-            else:
-                try:
-                    self._validate_exam_answer_bounds({'bbox': result['bounds']}, prepared_image)
-                except ValidationError as error:
-                    result.update({'status': 'invalid_bounds', 'detail': str(error)})
-                else:
-                    self._apply_exam_answer_crop(
-                        run, prepared_image, image_number, pending['answer_number'],
-                        result, pending['section'],
-                    )
-            if result['status'] == 'applied':
-                applied_count += 1
-            elif result.get('detail'):
-                failure_messages.append(result['detail'])
+            self._apply_exam_answer_group(
+                run, items, image_tags, image_fingerprints, safe_to_replace,
+            )
+            for item in items:
+                result = item['result']
+                if (
+                    result['status'] not in ('applied', 'blank_applied', 'blank_preserved')
+                    and result.get('detail')
+                ):
+                    failure_messages.append(result['detail'])
             run._commit_background_work()
             run._write_progress({
-                'status_message': _('Processed answer %s from image %s of %s.') % (
-                    pending['answer_number'], image_number, image_count,
-                ),
+                'status_message': _('Processed answers for %s.') % items[0]['section'].display_label,
                 'exam_answer_import_result_log': self._format_exam_answer_import_log(results),
             })
 
@@ -935,7 +1101,9 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
                     'detail': _('No linked question resources are mapped to this page.'),
                 })
             for section in page_sections:
-                if section.id not in sections_detected_by_page.get(normalized_page, set()):
+                if not any(
+                    section.id in section_ids for section_ids in sections_detected_by_page.values()
+                ):
                     results.append({
                         'image_number': 0,
                         'page_number': page_label,
@@ -949,9 +1117,16 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
             'vision_responses': raw_responses,
             'answer_import_results': results,
         }, ensure_ascii=False, indent=2)
-        issue_count = len(results) - applied_count
-        summary = _('Imported %(imported)s answer(s); %(issues)s result(s) need review.') % {
-            'imported': applied_count,
+        issue_count = sum(
+            result['status'] not in ('applied', 'blank_applied', 'blank_preserved')
+            for result in results
+        )
+        summary = _(
+            'Imported %(imported)s answer crop(s); recorded %(blank)s unanswered result(s); '
+            '%(issues)s result(s) need review.'
+        ) % {
+            'imported': sum(result['status'] == 'applied' for result in results),
+            'blank': sum(result['status'] == 'blank_applied' for result in results),
             'issues': issue_count,
         }
         if ai_responses:
