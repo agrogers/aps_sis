@@ -168,6 +168,16 @@ their child resources, rather than relying on alphabetical question labels.
 A root question uses the sequence of its first included section. Rebuilding also
 updates reused resources, so section-order changes apply without creating duplicates.
 
+### Importing scanned answers for Exam resources
+
+The **Import Student Answers** action uses the existing exam-import mapping when
+the Exam resource has an **Import Exam Paper** record. For an Exam resource with
+no such record, the separate resource-ID workflow reads printed markers in the
+format **[ID# 1234]** and matches each answer crop to the existing submission for
+that resource and student. The latest marker carries forward across scanned
+images when a later image has no marker. Invalid IDs and missing or ambiguous
+student submissions are logged and skipped; the importer does not create submissions.
+
 APEX is a comprehensive **student progress tracking and academic management system** built as a custom Odoo 18 addon. It extends the [OpenEducat](https://www.openeducat.org/) SIS (Student Information System) with:
 
 - Assignment creation and distribution to students

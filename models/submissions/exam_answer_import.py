@@ -18,6 +18,7 @@ _logger = logging.getLogger(__name__)
 
 _EXAM_ANSWER_IMPORT_PROCESSOR = 'exam_submission_answers'
 _EXAM_ANSWER_IMPORT_PROMPT = 'Exam Submission Answer Import'
+_EXAM_ANSWER_IMPORT_RESOURCE_ID_PROMPT = 'Exam Submission Answer Import by Resource ID'
 
 
 class APSResourceSubmissionExamAnswerImport(models.Model):
@@ -44,15 +45,19 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
 
         fingerprint = self._get_exam_answer_import_fingerprint()
         image_tags = self._get_answer_image_tags()
-        imports = self.env['aps.exam.paper.import'].search([
+        all_imports = self.env['aps.exam.paper.import'].sudo().search([
             ('resource_id', '=', self.resource_id.id),
-            ('state', '=', 'completed'),
         ])
+        imports = all_imports.filtered(lambda record: record.state == 'completed')
         importer = imports if len(imports) == 1 else self.env['aps.exam.paper.import']
+        resource_id_mode = (
+            self.resource_id.type_id.name == 'Exam'
+            and not all_imports
+        )
         preflight_error = False
         model = False
 
-        if len(imports) != 1:
+        if not resource_id_mode and len(imports) != 1:
             preflight_error = _(
                 'Expected one completed exam import for this resource, but found %s.'
             ) % len(imports)
@@ -60,14 +65,17 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
             preflight_error = _('No embedded images were found in the Answer HTML.')
         else:
             try:
-                model = self._get_exam_answer_import_model(importer)
+                model = self._get_exam_answer_import_model(
+                    importer if not resource_id_mode else False,
+                    resource=self.resource_id if resource_id_mode else False,
+                )
             except UserError as error:
                 preflight_error = str(error)
 
         if not preflight_error:
             active_run = self.env['aps.ai.run'].sudo().search([
                 ('submission_id', '=', self.id),
-                ('import_id', '=', importer.id),
+                ('import_id', '=', importer.id if importer else False),
                 ('processor_key', '=', _EXAM_ANSWER_IMPORT_PROCESSOR),
                 ('fingerprint', '=', fingerprint),
                 ('state', 'in', ('queued', 'running')),
@@ -108,12 +116,14 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
         }
 
     @api.model
-    def _get_exam_answer_import_model(self, importer):
-        configured_model = (
-            importer.single_page_ai_model_id
-            or importer.ai_model_id
-            or importer.ocr_ai_model_id
-        )
+    def _get_exam_answer_import_model(self, importer=False, resource=False):
+        configured_model = False
+        if importer:
+            configured_model = (
+                importer.single_page_ai_model_id
+                or importer.ai_model_id
+                or importer.ocr_ai_model_id
+            )
         if configured_model:
             if (
                 not configured_model.enabled
@@ -126,7 +136,7 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
             return configured_model
 
         candidates = self.env['aps.ai.model']._get_generation_candidates(
-            resource=importer.resource_id,
+            resource=importer.resource_id if importer else resource,
             require_vision=True,
         )
         if not candidates:
@@ -163,15 +173,86 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
             'height': height,
         }
 
-    def _get_exam_answer_import_prompt(self):
+    def _get_exam_answer_import_prompt(self, resource_id_mode=False):
+        prompt_name = (
+            _EXAM_ANSWER_IMPORT_RESOURCE_ID_PROMPT
+            if resource_id_mode else _EXAM_ANSWER_IMPORT_PROMPT
+        )
         prompt = self.env['ai_prompts'].sudo().search([
-            ('prompt_name', '=', _EXAM_ANSWER_IMPORT_PROMPT),
+            ('prompt_name', '=', prompt_name),
         ], limit=1)
         if not prompt or not prompt.enabled or not (prompt.prompt or '').strip():
             raise UserError(_(
                 'The exam answer import prompt "%s" must exist, be enabled, and contain prompt text.'
-            ) % _EXAM_ANSWER_IMPORT_PROMPT)
+            ) % prompt_name)
         return prompt
+
+    def _detect_exam_answer_regions_by_resource_id(self, model, prompt, image):
+        user_text = _(
+            'Analyze this scanned student resource report. The image is exactly %(width)s by %(height)s pixels. '
+            'Detect every visible student response and explicitly confirmed blank answer area, plus every '
+            'printed resource marker in the exact format [ID# 1234]. Return pixel coordinates relative to '
+            'this exact image.'
+        ) % {
+            'width': image['width'],
+            'height': image['height'],
+        }
+        result = model._execute_logged_router_call(
+            {
+                'model': model.model_key,
+                'messages': [
+                    {'role': 'system', 'content': prompt.prompt},
+                    {
+                        'role': 'user',
+                        'content': [
+                            {'type': 'text', 'text': user_text},
+                            {'type': 'image_url', 'image_url': {'url': image['data_uri']}},
+                        ],
+                    },
+                ],
+                'temperature': 0,
+                'max_completion_tokens': min(model.max_completion_tokens or 2400, 4000),
+                'response_format': {'type': 'json_object'},
+            },
+            request_type='exam_submission_answer_regions_by_resource_id',
+            related_record=self,
+            prompt_names_used=[_EXAM_ANSWER_IMPORT_RESOURCE_ID_PROMPT],
+        )
+        raw_content = model._extract_message_content(result['response_json'])
+        response = model._parse_router_response_json(raw_content)
+        if (
+            not isinstance(response, dict)
+            or not isinstance(response.get('answers'), list)
+            or not isinstance(response.get('resource_markers'), list)
+        ):
+            raise ValidationError(_(
+                'The vision model did not return valid answers and resource_markers lists.'
+            ))
+        if response.get('coordinate_system') != 'pixels':
+            raise ValidationError(_('The vision model must return pixel coordinates.'))
+        if (
+            response.get('image_width') not in (None, image['width'])
+            or response.get('image_height') not in (None, image['height'])
+        ):
+            raise ValidationError(_('The vision model returned coordinates for a different image size.'))
+        for marker in response['resource_markers']:
+            if (
+                not isinstance(marker, dict)
+                or not self._parse_exam_resource_id(marker.get('resource_id'))
+            ):
+                raise ValidationError(_('The vision model returned an invalid resource ID marker.'))
+        return response, raw_content, result
+
+    @staticmethod
+    def _parse_exam_resource_id(value):
+        if isinstance(value, bool):
+            return False
+        if isinstance(value, int):
+            return value if value > 0 else False
+        if isinstance(value, str) and value.strip().isdecimal():
+            resource_id = int(value.strip())
+            return resource_id if resource_id > 0 else False
+        return False
 
     def _detect_exam_answer_regions(self, model, prompt, image):
         user_text = _(
@@ -466,6 +547,33 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
             return candidates, 'ambiguous_submission'
         return candidates, False
 
+    def _find_exam_resource_submission(self, resource):
+        self.ensure_one()
+        candidates = self.env['aps.resource.submission'].sudo().search([
+            ('id', '!=', self.id),
+            ('task_id.resource_id', '=', resource.id),
+            ('task_id.student_id', '=', self.student_id.id),
+        ])
+        source_tree = candidates.filtered(
+            self._exam_answer_submission_belongs_to_source
+        )
+        if source_tree:
+            candidates = source_tree
+        elif candidates.filtered('parent_submission_id'):
+            candidates = self.env['aps.resource.submission']
+        else:
+            same_label = candidates.filtered(
+                lambda submission: submission.submission_label == self.submission_label
+            )
+            if same_label:
+                candidates = same_label
+
+        if not candidates:
+            return candidates, 'submission_not_found'
+        if len(candidates) != 1:
+            return candidates, 'ambiguous_submission'
+        return candidates, False
+
     @staticmethod
     def _validate_exam_answer_bounds(detection, image):
         if not isinstance(detection, dict):
@@ -498,6 +606,8 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
             'applied': _('Imported'),
             'image_failed': _('Image could not be processed'),
             'answer_invalid': _('Invalid answer detection'),
+            'resource_id_not_found': _('No resource ID marker was available'),
+            'resource_not_found': _('The printed resource ID was not found'),
             'page_not_found': _('Printed page not found'),
             'ambiguous_page': _('Printed page is ambiguous'),
             'question_not_found': _('Question was not matched'),
@@ -654,42 +764,113 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
         result['status'] = 'pending'
         return result, section
 
-    def _exam_answer_import_owned_content(self, target, section):
+    def _resolve_exam_answer_resource_id_detection(
+        self, image, image_number, detection, previous_resource_id,
+    ):
+        result = {
+            'image_number': image_number,
+            'status': 'answer_invalid',
+            'question_identifier': False,
+            'page_number': False,
+        }
+        if not isinstance(detection, dict):
+            result['detail'] = _('Detection is not an object.')
+            return result, False
+
+        page_number = detection.get('printed_page_number')
+        is_unanswered = detection.get('is_unanswered')
+        raw_resource_id = detection.get('resource_id')
+        if raw_resource_id is None:
+            resource_id = previous_resource_id
+        else:
+            resource_id = self._parse_exam_resource_id(raw_resource_id)
+            if not resource_id:
+                result.update({
+                    'page_number': str(page_number or ''),
+                    'detail': _('The detected resource ID is invalid.'),
+                })
+                return result, False
+
+        result.update({
+            'page_number': str(page_number or ''),
+            'resource_id': resource_id or False,
+            'question_identifier': '[ID# %s]' % resource_id if resource_id else False,
+            'is_unanswered': is_unanswered,
+        })
+        if not resource_id:
+            result.update({
+                'status': 'resource_id_not_found',
+                'detail': _('No resource ID was visible in the scans before this answer.'),
+            })
+            return result, False
+        if not isinstance(is_unanswered, bool):
+            result['detail'] = _('The answer detection has an invalid is_unanswered value.')
+            return result, False
+
+        resource = self.env['aps.resources'].sudo().browse(resource_id).exists()
+        if not resource:
+            result.update({
+                'status': 'resource_not_found',
+                'detail': _('No resource has database ID %s.') % resource_id,
+            })
+            return result, False
+        result['resource_name'] = resource.display_name
+        if is_unanswered:
+            result['status'] = 'pending_blank'
+            return result, resource
+
+        try:
+            result['bounds'] = self._validate_exam_answer_bounds(detection, image)
+        except ValidationError as error:
+            result['status'] = 'invalid_bounds'
+            result['detail'] = str(error)
+            return result, resource
+
+        result['status'] = 'pending'
+        return result, resource
+
+    def _exam_answer_import_owned_content(self, target, section=None, resource=None):
         self.ensure_one()
+        owner_id = resource.id if resource else section.id
+        import_id = section.import_id.id if section else False
+        description_prefix = (
+            'aps_exam_submission_answer_import_resource:'
+            if resource else 'aps_exam_submission_answer_import:'
+        )
         runs = self.env['aps.ai.run'].sudo().search([
             ('submission_id', '=', self.id),
-            ('import_id', '=', section.import_id.id),
+            ('import_id', '=', import_id),
             ('processor_key', '=', _EXAM_ANSWER_IMPORT_PROCESSOR),
         ])
         run_ids = set(runs.ids)
         attachments = self.env['ir.attachment'].sudo().search([
             ('res_model', '=', 'aps.resource.submission'),
             ('res_id', '=', target.id),
-            ('description', 'like', 'aps_exam_submission_answer_import:%'),
+            ('description', 'like', description_prefix + '%'),
         ])
         owned_ids = set()
         candidate_ids = {}
         for attachment in attachments:
             match = re.fullmatch(
-                r'aps_exam_submission_answer_import:(\d+):(\d+):\d+',
+                re.escape(description_prefix) + r'(\d+):(\d+):\d+',
                 attachment.description or '',
             )
             if match:
-                previous_run_id, previous_section_id = int(match.group(1)), int(match.group(2))
-                if previous_section_id == section.id or previous_run_id in run_ids:
-                    candidate_ids[attachment.id] = (previous_run_id, previous_section_id)
-                    if previous_run_id in run_ids and previous_section_id == section.id:
+                previous_run_id, previous_owner_id = int(match.group(1)), int(match.group(2))
+                if previous_owner_id == owner_id or previous_run_id in run_ids:
+                    candidate_ids[attachment.id] = (previous_run_id, previous_owner_id)
+                    if previous_run_id in run_ids and previous_owner_id == owner_id:
                         owned_ids.add(attachment.id)
         existing_run_ids = set(self.env['aps.ai.run'].sudo().browse(
-            [run_id for run_id, _section_id in candidate_ids.values()]
+            [run_id for run_id, _owner_id in candidate_ids.values()]
         ).exists().ids)
         uncertain_ids = {
-            attachment_id for attachment_id, (run_id, section_id) in candidate_ids.items()
-            if run_id not in existing_run_ids or (run_id in run_ids and section_id != section.id)
+            attachment_id for attachment_id, (run_id, previous_owner_id) in candidate_ids.items()
+            if run_id not in existing_run_ids or (run_id in run_ids and previous_owner_id != owner_id)
         }
         return owned_ids, uncertain_ids
 
-    def _exam_answer_without_imported_content(self, answer, owned_ids, uncertain_ids, section):
+    def _exam_answer_without_imported_content(self, answer, owned_ids, uncertain_ids, owner_id):
         root = html.fragment_fromstring(str(answer or ''), create_parent='div')
         removed = False
         uncertain = False
@@ -711,7 +892,7 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
                                '" aps-exam-answer-import-blank ")]'):
             if (
                 node.get('data-res_id') == str(self.id)
-                and node.get('data-id') == str(section.id)
+                and node.get('data-id') == str(owner_id)
                 and ''.join(node.itertext()).strip() == _('No Answer Submitted')
             ):
                 node.drop_tree()
@@ -721,14 +902,25 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
         )
         return value, removed, uncertain
 
-    def _apply_exam_answer_group(self, run, items, image_tags, image_fingerprints, safe_to_replace):
-        section = items[0]['section']
+    def _apply_exam_answer_group(
+        self, run, items, image_tags, image_fingerprints, safe_to_replace,
+        resource=False,
+    ):
+        section = items[0].get('section')
+        resource = resource or items[0].get('resource')
+        owner_id = resource.id if resource else section.id
+        owner_label = (
+            resource.display_name if resource else section.resource_id.display_name
+        )
         results = [item['result'] for item in items]
-        targets, target_error = self._find_exam_question_submission(section)
+        if resource:
+            targets, target_error = self._find_exam_resource_submission(resource)
+        else:
+            targets, target_error = self._find_exam_question_submission(section)
         if target_error:
             for result in results:
                 result['status'] = target_error
-                result['detail'] = _('Question resource: %s') % section.resource_id.display_name
+                result['detail'] = _('Resource: %s') % owner_label
             return
 
         target = targets[0].with_user(self.env.uid)
@@ -752,7 +944,7 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
                 return
             placeholder = (
                 '<p class="aps-exam-answer-import-blank" data-res_id="%s" data-id="%s">%s</p>'
-                % (self.id, section.id, escape(_('No Answer Submitted')))
+                % (self.id, owner_id, escape(_('No Answer Submitted')))
             )
             try:
                 with self.env.cr.savepoint():
@@ -779,9 +971,13 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
 
         try:
             with self.env.cr.savepoint():
-                owned_ids, uncertain_ids = self._exam_answer_import_owned_content(target, section)
+                owned_ids, uncertain_ids = self._exam_answer_import_owned_content(
+                    target,
+                    section=section,
+                    resource=resource,
+                )
                 answer_html, removed, uncertain = self._exam_answer_without_imported_content(
-                    target.answer, owned_ids, uncertain_ids, section,
+                    target.answer, owned_ids, uncertain_ids, owner_id,
                 )
                 if removed and not safe_to_replace:
                     for result in results:
@@ -805,9 +1001,17 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
                             bounds['x1'], bounds['y1'], bounds['x2'], bounds['y2'],
                         ))
                         try:
-                            crop_bytes = section.import_id._encode_webp(crop)
+                            encoder = (
+                                section.import_id
+                                if section else self.env['aps.exam.paper.import']
+                            )
+                            crop_bytes = encoder._encode_webp(crop)
                         finally:
                             crop.close()
+                    description_prefix = (
+                        'aps_exam_submission_answer_import_resource:'
+                        if resource else 'aps_exam_submission_answer_import:'
+                    )
                     attachment = self.env['ir.attachment'].create({
                         'name': 'student-answer-%s-%s-%s.webp' % (
                             run.id, image_number, answer_number,
@@ -817,14 +1021,20 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
                         'mimetype': 'image/webp',
                         'res_model': 'aps.resource.submission',
                         'res_id': target.id,
-                        'description': 'aps_exam_submission_answer_import:%s:%s:%s' % (
-                            run.id, section.id, answer_number,
+                        'description': '%s%s:%s:%s' % (
+                            description_prefix, run.id, owner_id, answer_number,
                         ),
                     })
                     image_html.append(
                         '<p><img src="/web/image/%s" class="img-fluid" '
                         'style="max-width: 100%%; width: 25%%;" alt="%s"></img></p>'
-                        % (attachment.id, escape(section.display_label or result['question_identifier']))
+                        % (
+                            attachment.id,
+                            escape(
+                                (section.display_label if section else False)
+                                or result['question_identifier']
+                            ),
+                        )
                     )
                 target.write({
                     'answer': answer_html + ''.join(image_html),
@@ -833,8 +1043,8 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
                 })
         except Exception as error:
             _logger.exception(
-                'Failed to crop or apply exam answers for section %s, submission %s',
-                section.id, target.id,
+                'Failed to crop or apply exam answers for resource %s, submission %s',
+                owner_id, target.id,
             )
             for result in results:
                 result.update({'status': 'crop_failed', 'detail': str(error)})
@@ -863,10 +1073,241 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
             pending['answer_number'],
         )
 
+    def _process_exam_submission_answer_import_by_resource_id(self, run, started_perf):
+        self.ensure_one()
+        run.ensure_one()
+        if (
+            self.resource_id.type_id.name != 'Exam'
+            or self.env['aps.exam.paper.import'].sudo().search_count([
+                ('resource_id', '=', self.resource_id.id),
+            ])
+        ):
+            raise UserError(_(
+                'Resource ID answer import is only available for Exam resources without an Import Exam Paper record.'
+            ))
+
+        model = run.ai_model_id or self._get_exam_answer_import_model(
+            resource=self.resource_id,
+        )
+        prompt = self._get_exam_answer_import_prompt(resource_id_mode=True)
+        self.invalidate_recordset(['answer'])
+        if self._get_exam_answer_import_fingerprint() != run.fingerprint:
+            run._write_progress({
+                'state': 'skipped',
+                'status_message': _('Skipped because the embedded answer images changed.'),
+                'result_message': _('No images were processed because the source images changed.'),
+                'exam_answer_import_result_log': _('Skipped because the embedded answer images changed.'),
+                'finished_at': fields.Datetime.now(),
+            })
+            return
+
+        image_tags = self._get_answer_image_tags()
+        results = []
+        raw_responses = []
+        pending_answers = []
+        image_fingerprints = {}
+        latest_resource_id = False
+        image_count = len(image_tags)
+        ai_responses = 0
+        prompt_tokens = 0
+        completion_tokens = 0
+        estimated_cost = 0.0
+        failure_messages = []
+
+        for image_number, image_tag in enumerate(image_tags, 1):
+            self.invalidate_recordset(['answer'])
+            if self._get_exam_answer_import_fingerprint() != run.fingerprint:
+                run._write_progress({
+                    'state': 'skipped',
+                    'status_message': _('Stopped because the embedded answer images changed.'),
+                    'result_message': _('Processing stopped after the source images changed.'),
+                    'exam_answer_import_result_log': self._format_exam_answer_import_log(results),
+                    'finished_at': fields.Datetime.now(),
+                    'duration_ms': int((time.perf_counter() - started_perf) * 1000),
+                })
+                return
+
+            try:
+                image = self._prepare_exam_answer_image(image_tag)
+                response, raw_content, call_result = (
+                    self._detect_exam_answer_regions_by_resource_id(model, prompt, image)
+                )
+            except Exception as error:
+                _logger.exception(
+                    'Could not analyze embedded exam answer image %s for submission %s',
+                    image_number, self.id,
+                )
+                latest_resource_id = False
+                results.append({
+                    'image_number': image_number,
+                    'status': 'image_failed',
+                    'detail': str(error),
+                })
+                failure_messages.append(str(error))
+                run._commit_background_work()
+                run._write_progress({
+                    'status_message': _('Could not analyze answer image %s of %s.') % (
+                        image_number, image_count,
+                    ),
+                    'exam_answer_import_result_log': self._format_exam_answer_import_log(results),
+                })
+                continue
+
+            ai_responses += 1
+            image_fingerprints[image_number] = hashlib.sha256(image['bytes']).hexdigest()
+            raw_responses.append({
+                'image_number': image_number,
+                'response': raw_content,
+            })
+            prompt_tokens += call_result.get('prompt_tokens') or 0
+            completion_tokens += call_result.get('completion_tokens') or 0
+            estimated_cost += call_result.get('estimated_cost') or 0.0
+
+            for answer_number, detection in enumerate(response['answers'], 1):
+                if isinstance(detection, dict) and detection.get('resource_id') is not None:
+                    latest_resource_id = self._parse_exam_resource_id(
+                        detection.get('resource_id')
+                    )
+                detection_with_context = (
+                    dict(detection) if isinstance(detection, dict) else detection
+                )
+                if (
+                    isinstance(detection_with_context, dict)
+                    and detection_with_context.get('resource_id') is None
+                ):
+                    detection_with_context['resource_id'] = latest_resource_id
+                result, resource = self._resolve_exam_answer_resource_id_detection(
+                    image,
+                    image_number,
+                    detection_with_context,
+                    latest_resource_id,
+                )
+                results.append(result)
+                if result['status'] in ('pending', 'pending_blank'):
+                    pending_answers.append({
+                        'image_number': image_number,
+                        'answer_number': answer_number,
+                        'result': result,
+                        'resource': resource,
+                    })
+                elif result.get('detail'):
+                    failure_messages.append(result['detail'])
+
+            if response['resource_markers']:
+                latest_resource_id = self._parse_exam_resource_id(
+                    response['resource_markers'][-1]['resource_id']
+                )
+            elif response['answers']:
+                last_detection = response['answers'][-1]
+                if isinstance(last_detection, dict) and last_detection.get('resource_id') is not None:
+                    latest_resource_id = self._parse_exam_resource_id(
+                        last_detection['resource_id']
+                    )
+
+            if not response['answers'] and not response['resource_markers']:
+                results.append({
+                    'image_number': image_number,
+                    'status': 'no_answers',
+                    'detail': _('No answer regions or resource ID markers were returned for this image.'),
+                })
+                failure_messages.append(results[-1]['detail'])
+            run._commit_background_work()
+            run._write_progress({
+                'status_message': _('Analyzed image %s of %s.') % (
+                    image_number, image_count,
+                ),
+                'exam_answer_import_result_log': self._format_exam_answer_import_log(results),
+            })
+
+        safe_to_replace = all(
+            result['status'] in ('pending', 'pending_blank') for result in results
+        )
+        answer_groups = {}
+        for pending in sorted(pending_answers, key=self._exam_answer_crop_sort_key):
+            answer_groups.setdefault(pending['resource'].id, []).append(pending)
+        for items in answer_groups.values():
+            self.invalidate_recordset(['answer'])
+            if self._get_exam_answer_import_fingerprint() != run.fingerprint:
+                run._write_progress({
+                    'state': 'skipped',
+                    'status_message': _('Stopped because the embedded answer images changed.'),
+                    'result_message': _('Processing stopped after the source images changed.'),
+                    'exam_answer_import_result_log': self._format_exam_answer_import_log(results),
+                    'finished_at': fields.Datetime.now(),
+                    'duration_ms': int((time.perf_counter() - started_perf) * 1000),
+                })
+                return
+            self._apply_exam_answer_group(
+                run,
+                items,
+                image_tags,
+                image_fingerprints,
+                safe_to_replace,
+                resource=items[0]['resource'],
+            )
+            for item in items:
+                result = item['result']
+                if (
+                    result['status'] not in ('applied', 'blank_applied', 'blank_preserved')
+                    and result.get('detail')
+                ):
+                    failure_messages.append(result['detail'])
+            run._commit_background_work()
+            run._write_progress({
+                'status_message': _('Processed answers for %s.') % items[0]['resource'].display_name,
+                'exam_answer_import_result_log': self._format_exam_answer_import_log(results),
+            })
+
+        result_log = self._format_exam_answer_import_log(results)
+        response_preview = json.dumps({
+            'vision_responses': raw_responses,
+            'answer_import_results': results,
+        }, ensure_ascii=False, indent=2)
+        issue_count = sum(
+            result['status'] not in ('applied', 'blank_applied', 'blank_preserved')
+            for result in results
+        )
+        summary = _(
+            'Imported %(imported)s answer crop(s); recorded %(blank)s unanswered result(s); '
+            '%(issues)s result(s) need review.'
+        ) % {
+            'imported': sum(result['status'] == 'applied' for result in results),
+            'blank': sum(result['status'] == 'blank_applied' for result in results),
+            'issues': issue_count,
+        }
+        if ai_responses:
+            state = 'completed'
+            status_message = _('Completed with issues.') if issue_count else _('Completed.')
+            error_message = False
+        else:
+            state = 'failed'
+            status_message = _('No image was analyzed successfully.')
+            error_message = '\n'.join(failure_messages) or _(
+                'No image was analyzed successfully.'
+            )
+        run._write_progress({
+            'state': state,
+            'status_message': status_message,
+            'result_message': summary,
+            'error_message': error_message,
+            'exam_answer_import_result_log': result_log,
+            'response_preview': response_preview,
+            'ai_model_id': model.id,
+            'prompt_tokens': prompt_tokens,
+            'completion_tokens': completion_tokens,
+            'estimated_cost': estimated_cost,
+            'finished_at': fields.Datetime.now(),
+            'duration_ms': int((time.perf_counter() - started_perf) * 1000),
+        })
+
     def _process_exam_submission_answer_import(self, run, started_perf):
         self.ensure_one()
         run.ensure_one()
         importer = run.import_id
+        if not importer:
+            return self._process_exam_submission_answer_import_by_resource_id(
+                run, started_perf,
+            )
         if not importer or importer.state != 'completed':
             raise UserError(_('The completed exam import for this submission is no longer available.'))
 

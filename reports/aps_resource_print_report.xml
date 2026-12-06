@@ -100,7 +100,7 @@
                     .resource-question-title { font-size: 16pt; font-weight: bold; margin-bottom: 6pt; }
                     .resource-question-heading { display: table; width: 100%; margin-bottom: 6pt; }
                     .resource-question-heading .resource-question-title { display: table-cell; vertical-align: baseline; margin-bottom: 0; }
-                    .resource-question-id { display: table-cell; width: 1%; padding-left: 1em; font-size: 10pt; text-align: right; white-space: nowrap; vertical-align: baseline; }
+                    .resource-question-id { display: table-cell; width: 1%; padding-left: 1em; padding-right: 0.5in; font-weight:700; font-size: 12pt; text-align: right; white-space: nowrap; vertical-align: baseline; }
                     .resource-question-html img { max-width: 100%; height: auto; }
                     .resource-question-html table { max-width: 100%; }
                 </style>

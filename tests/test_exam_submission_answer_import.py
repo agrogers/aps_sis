@@ -175,6 +175,37 @@ class TestExamSubmissionAnswerImport(TransactionCase):
             'status_message': 'Running...',
         })
 
+    def _create_resource_id_run(self):
+        return self.env['aps.ai.run'].sudo().create({
+            'submission_id': self.source_submission.id,
+            'requested_by_id': self.env.uid,
+            'fingerprint': self.source_submission._get_exam_answer_import_fingerprint(),
+            'processor_key': 'exam_submission_answers',
+            'ai_model_id': self.model.id,
+            'state': 'running',
+            'status_message': 'Running...',
+        })
+
+    def _create_resource_id_target(self, name, with_submission=True):
+        resource = self.env['aps.resources'].create({
+            'name': name,
+            'parent_ids': [(4, self.parent_resource.id)],
+            'primary_parent_id': self.parent_resource.id,
+        })
+        target = False
+        if with_submission:
+            task = self.env['aps.resource.task'].create({
+                'resource_id': resource.id,
+                'student_id': self.student.id,
+            })
+            target = self.env['aps.resource.submission'].create({
+                'task_id': task.id,
+                'parent_submission_id': self.source_submission.id,
+                'answer': '<p>Existing answer.</p>',
+                'state': 'assigned',
+            })
+        return resource, target
+
     @staticmethod
     def _mock_detection(answers=None, pages=None):
         response = {
@@ -202,6 +233,43 @@ class TestExamSubmissionAnswerImport(TransactionCase):
                 '_detect_exam_answer_regions',
                 return_value=response,
                 side_effect=responses,
+            ),
+            patch.object(
+                type(run),
+                '_write_progress',
+                autospec=True,
+                side_effect=lambda record, values: record.write(values),
+            ),
+            patch.object(type(run), '_commit_background_work'),
+        ):
+            self.source_submission._process_exam_submission_answer_import(
+                run,
+                time.perf_counter(),
+            )
+
+    @staticmethod
+    def _mock_resource_id_detection(answers=None, markers=None):
+        return {
+            'coordinate_system': 'pixels',
+            'image_width': 100,
+            'image_height': 80,
+            'resource_markers': markers or [],
+            'answers': answers or [],
+        }
+
+    def _process_resource_id_run(self, run, responses):
+        with (
+            patch.object(
+                type(self.source_submission),
+                '_detect_exam_answer_regions_by_resource_id',
+                side_effect=[
+                    (response, json.dumps(response), {
+                        'prompt_tokens': 100,
+                        'completion_tokens': 50,
+                        'estimated_cost': 0.001,
+                    })
+                    for response in responses
+                ],
             ),
             patch.object(
                 type(run),
@@ -247,6 +315,13 @@ class TestExamSubmissionAnswerImport(TransactionCase):
             ('res_model', '=', 'aps.resource.submission'),
             ('res_id', '=', target.id),
             ('description', 'like', 'aps_exam_submission_answer_import:%'),
+        ], order='id')
+
+    def _resource_id_import_crops(self, target):
+        return self.env['ir.attachment'].search([
+            ('res_model', '=', 'aps.resource.submission'),
+            ('res_id', '=', target.id),
+            ('description', 'like', 'aps_exam_submission_answer_import_resource:%'),
         ], order='id')
 
     def test_answer_and_unlabelled_continuation_append_separate_crops(self):
@@ -723,6 +798,190 @@ class TestExamSubmissionAnswerImport(TransactionCase):
         self.assertEqual(run.state, 'queued')
         self.assertEqual(run.ai_model_id, self.model)
         queue.assert_called_once()
+
+    def test_import_button_queues_resource_id_run_for_exam_without_import_record(self):
+        self.assertTrue(self.source_submission.can_import_student_answers)
+        with (
+            patch.object(type(self.source_submission), '_get_current_faculty', return_value=True),
+            patch.object(
+                type(self.source_submission),
+                '_get_exam_answer_import_model',
+                return_value=self.model,
+            ),
+            patch.object(type(self.env['aps.ai.run']), '_queue_background_processing') as queue,
+        ):
+            action = self.source_submission.action_import_student_answers()
+
+        run = self.env['aps.ai.run'].search([
+            ('submission_id', '=', self.source_submission.id),
+            ('import_id', '=', False),
+            ('processor_key', '=', 'exam_submission_answers'),
+        ], limit=1)
+        self.assertEqual(action['tag'], 'aps_ai_run_progress')
+        self.assertEqual(run.state, 'queued')
+        self.assertEqual(run.ai_model_id, self.model)
+        queue.assert_called_once()
+
+    def test_incomplete_import_record_does_not_use_resource_id_path(self):
+        importer, _section, _target = self._create_import()
+        importer.state = 'running'
+        with patch.object(type(self.source_submission), '_get_current_faculty', return_value=True):
+            action = self.source_submission.action_import_student_answers()
+
+        run = self.env['aps.ai.run'].search([
+            ('submission_id', '=', self.source_submission.id),
+            ('processor_key', '=', 'exam_submission_answers'),
+        ], limit=1)
+        self.assertEqual(action['tag'], 'aps_ai_run_progress')
+        self.assertEqual(run.state, 'failed')
+        self.assertIn('Expected one completed exam import', run.status_message)
+
+    def test_resource_id_answer_is_cropped_into_matching_student_submission(self):
+        resource, target = self._create_resource_id_target('ID-matched resource')
+        run = self._create_resource_id_run()
+        self._process_resource_id_run(run, [self._mock_resource_id_detection(
+            markers=[{'resource_id': resource.id, 'printed_page_number': '1'}],
+            answers=[{
+                'printed_page_number': '1',
+                'resource_id': resource.id,
+                'is_unanswered': False,
+                'bbox': {'x1': 10, 'y1': 10, 'x2': 50, 'y2': 50},
+            }],
+        )])
+
+        self.assertEqual(run.state, 'completed')
+        self.assertEqual(target.state, 'submitted')
+        self.assertEqual(len(self._resource_id_import_crops(target)), 1)
+        self.assertIn('Existing answer.', target.answer)
+        self.assertIn('Imported', run.exam_answer_import_result_log)
+        result = self._import_results(run)[0]
+        self.assertEqual(result['resource_id'], resource.id)
+        self.assertEqual(result['submission_id'], target.id)
+        self.assertEqual(result['status'], 'applied')
+
+    def test_resource_id_carries_forward_from_previous_scanned_image(self):
+        resource, target = self._create_resource_id_target('Continued resource')
+        self.source_submission.answer = self.source_submission.answer * 2
+        run = self._create_resource_id_run()
+        self._process_resource_id_run(run, [
+            self._mock_resource_id_detection(
+                markers=[{'resource_id': resource.id, 'printed_page_number': '1'}],
+            ),
+            self._mock_resource_id_detection(answers=[{
+                'printed_page_number': '2',
+                'resource_id': None,
+                'is_unanswered': False,
+                'bbox': {'x1': 10, 'y1': 10, 'x2': 50, 'y2': 50},
+            }]),
+        ])
+
+        crops = self._resource_id_import_crops(target)
+        self.assertEqual(len(crops), 1)
+        self.assertIn('-2-1.webp', crops[0].name)
+        result = self._import_results(run)[0]
+        self.assertEqual(result['resource_id'], resource.id)
+        self.assertEqual(result['status'], 'applied')
+
+    def test_failed_scan_does_not_carry_forward_a_stale_resource_id(self):
+        resource, target = self._create_resource_id_target('Interrupted resource')
+        self.source_submission.answer = self.source_submission.answer * 3
+        run = self._create_resource_id_run()
+        self._process_resource_id_run(run, [
+            self._mock_resource_id_detection(
+                markers=[{'resource_id': resource.id, 'printed_page_number': '1'}],
+            ),
+            ValueError('Vision failure'),
+            self._mock_resource_id_detection(answers=[{
+                'printed_page_number': '3',
+                'resource_id': None,
+                'is_unanswered': False,
+                'bbox': {'x1': 10, 'y1': 10, 'x2': 50, 'y2': 50},
+            }]),
+        ])
+
+        results = self._import_results(run)
+        self.assertEqual(results[0]['status'], 'image_failed')
+        self.assertEqual(results[1]['status'], 'resource_id_not_found')
+        self.assertFalse(self._resource_id_import_crops(target))
+        self.assertEqual(target.state, 'assigned')
+
+    def test_resource_id_switches_between_answers_on_same_scan(self):
+        first_resource, first_target = self._create_resource_id_target('First ID resource')
+        second_resource, second_target = self._create_resource_id_target('Second ID resource')
+        run = self._create_resource_id_run()
+        self._process_resource_id_run(run, [self._mock_resource_id_detection(
+            markers=[
+                {'resource_id': first_resource.id, 'printed_page_number': '1'},
+                {'resource_id': second_resource.id, 'printed_page_number': '1'},
+            ],
+            answers=[
+                {
+                    'printed_page_number': '1',
+                    'resource_id': first_resource.id,
+                    'is_unanswered': False,
+                    'bbox': {'x1': 0, 'y1': 0, 'x2': 40, 'y2': 40},
+                },
+                {
+                    'printed_page_number': '1',
+                    'resource_id': second_resource.id,
+                    'is_unanswered': False,
+                    'bbox': {'x1': 50, 'y1': 40, 'x2': 100, 'y2': 80},
+                },
+            ],
+        )])
+
+        self.assertEqual(len(self._resource_id_import_crops(first_target)), 1)
+        self.assertEqual(len(self._resource_id_import_crops(second_target)), 1)
+        self.assertEqual(
+            [result['resource_id'] for result in self._import_results(run)],
+            [first_resource.id, second_resource.id],
+        )
+
+    def test_resource_id_import_skips_invalid_missing_and_ambiguous_matches(self):
+        missing_resource, _unused = self._create_resource_id_target(
+            'Resource without student submission',
+            with_submission=False,
+        )
+        ambiguous_resource, ambiguous_target = self._create_resource_id_target(
+            'Resource with ambiguous submissions',
+        )
+        duplicate = self.env['aps.resource.submission'].create({
+            'task_id': ambiguous_target.task_id.id,
+            'parent_submission_id': self.source_submission.id,
+        })
+        run = self._create_resource_id_run()
+        self._process_resource_id_run(run, [self._mock_resource_id_detection(
+            answers=[
+                {
+                    'printed_page_number': '1',
+                    'resource_id': 99999999,
+                    'is_unanswered': False,
+                    'bbox': {'x1': 0, 'y1': 0, 'x2': 40, 'y2': 40},
+                },
+                {
+                    'printed_page_number': '1',
+                    'resource_id': missing_resource.id,
+                    'is_unanswered': False,
+                    'bbox': {'x1': 0, 'y1': 0, 'x2': 40, 'y2': 40},
+                },
+                {
+                    'printed_page_number': '1',
+                    'resource_id': ambiguous_resource.id,
+                    'is_unanswered': False,
+                    'bbox': {'x1': 50, 'y1': 40, 'x2': 100, 'y2': 80},
+                },
+            ],
+        )])
+
+        statuses = [result['status'] for result in self._import_results(run)]
+        self.assertEqual(statuses, [
+            'resource_not_found',
+            'submission_not_found',
+            'ambiguous_submission',
+        ])
+        self.assertFalse(self._resource_id_import_crops(ambiguous_target))
+        self.assertFalse(self._resource_id_import_crops(duplicate))
+        self.assertEqual(ambiguous_target.state, 'assigned')
 
     def test_image_answer_is_matched_cropped_appended_and_submitted(self):
         from PIL import Image
