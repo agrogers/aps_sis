@@ -372,6 +372,7 @@ class TestAPSResourceQuestionTree(TransactionCase):
             root.ids,
             data={
                 'depth_to_print': 2,
+                'include_root_question': False,
                 'only_leaf_nodes': True,
             },
         )
@@ -380,11 +381,38 @@ class TestAPSResourceQuestionTree(TransactionCase):
             ['<p>Leaf</p>'],
         )
 
+        root_and_leaves = report._get_report_values(
+            root.ids,
+            data={
+                'depth_to_print': 2,
+                'include_root_question': True,
+                'only_leaf_nodes': True,
+            },
+        )
+        self.assertEqual(
+            [str(entry['content']) for entry in root_and_leaves['question_entries']],
+            ['<p>Root</p>', '<p>Leaf</p>'],
+        )
+
+        leaves_without_root = report._get_report_values(
+            root.ids,
+            data={
+                'depth_to_print': 2,
+                'include_root_question': False,
+                'only_leaf_nodes': True,
+            },
+        )
+        self.assertEqual(
+            [str(entry['content']) for entry in leaves_without_root['question_entries']],
+            ['<p>Leaf</p>'],
+        )
+
         with self.assertRaises(UserError):
             report._get_report_values(
                 root.ids,
                 data={
                     'depth_to_print': 1,
+                    'include_root_question': False,
                     'only_leaf_nodes': True,
                 },
             )
@@ -555,6 +583,7 @@ class TestAPSResourceQuestionTree(TransactionCase):
             'depth_to_print': 3,
             'include_id': True,
             'include_root_question': False,
+            'include_resource_name': False,
             'show_root_question_heading_only': True,
             'only_leaf_nodes': True,
             'page_break_after_root': True,
@@ -576,6 +605,7 @@ class TestAPSResourceQuestionTree(TransactionCase):
             'depth_to_print': 0,
             'include_id': False,
             'include_root_question': True,
+            'include_resource_name': True,
             'show_root_question_heading_only': False,
         })
         restored.action_print_report()
@@ -585,18 +615,54 @@ class TestAPSResourceQuestionTree(TransactionCase):
         self.assertEqual(updated.depth_to_print, 0)
         self.assertFalse(updated.include_id)
         self.assertTrue(updated.include_root_question)
+        self.assertTrue(updated.include_resource_name)
         self.assertFalse(updated.show_root_question_heading_only)
         other = wizard_model.with_user(other_teacher).with_context(
             default_resource_id=child.id,
         ).create({})
         self.assertEqual(other.depth_to_print, 1)
         self.assertTrue(other.include_root_question)
+        self.assertTrue(other.include_resource_name)
         self.assertTrue(other.include_page_numbers)
         self.assertFalse(other.include_id)
         self.assertFalse(other.only_leaf_nodes)
         self.assertFalse(other.show_root_question_heading_only)
         self.assertFalse(other.page_break_after_root)
         self.assertFalse(other.page_break_after_each_resource)
+
+    def test_resource_names_can_be_disabled_without_hiding_questions_or_ids(self):
+        root = self._create_resource(
+            'QT_NAMELESS_ROOT', '<p>Root Question Content</p>',
+        )
+        child = self._create_resource(
+            'QT_NAMELESS_CHILD', '<p>Child Question Content</p>',
+        )
+        root.child_ids = [(6, 0, child.ids)]
+        report = self.env['report.aps_sis.report_aps_resource_question_tree']
+
+        entries = report._get_report_values(root.ids, data={
+            'depth_to_print': 1,
+            'include_resource_name': False,
+            'show_root_question_heading_only': True,
+            'include_id': True,
+        })['question_entries']
+
+        self.assertEqual([entry['title'] for entry in entries], ['', ''])
+        for entry, resource, question in zip(
+            entries,
+            (root, child),
+            ('Root Question Content', 'Child Question Content'),
+        ):
+            document = html.fragment_fromstring(entry['body'], create_parent='div')
+            self.assertFalse(document.xpath(
+                './/div[@class="resource-question-title"]',
+            ))
+            self.assertEqual(
+                document.xpath('.//div[@class="resource-question-id"]')[0].text,
+                '[ID# %s]' % resource.id,
+            )
+            self.assertIn(question, document.text_content())
+            self.assertNotIn(resource.name, document.text_content())
 
     def test_pdf_keeps_titles_with_questions_and_allows_long_questions_to_split(self):
         reports = self.env['ir.actions.report'].with_context(
@@ -793,6 +859,7 @@ class TestAPSResourceQuestionTree(TransactionCase):
         report = self.env['report.aps_sis.report_aps_resource_question_tree']
         options = {
             'depth_to_print': 1,
+            'include_root_question': False,
             'only_leaf_nodes': True,
             'show_root_question_heading_only': True,
             'include_id': True,

@@ -10,6 +10,7 @@
                     <field name="depth_to_print"/>
                     <field name="include_id" widget="boolean_toggle"/>
                     <field name="include_root_question" widget="boolean_toggle"/>
+                    <field name="include_resource_name" widget="boolean_toggle"/>
                     <field name="show_root_question_heading_only" widget="boolean_toggle"/>
                     <field name="only_leaf_nodes" widget="boolean_toggle"/>
                 </group>

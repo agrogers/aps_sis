@@ -195,6 +195,7 @@ class APSResourceQuestionTreePrintReport(models.AbstractModel):
         page_break_after_each_resource = data['page_break_after_each_resource']
         only_leaf_nodes = data.get('only_leaf_nodes', False)
         include_id = data.get('include_id', False)
+        include_resource_name = data.get('include_resource_name', True)
         show_root_question_heading_only = data.get(
             'show_root_question_heading_only', False,
         )
@@ -223,8 +224,13 @@ class APSResourceQuestionTreePrintReport(models.AbstractModel):
             )
             is_leaf_node = not children
             if (
-                (not is_root or include_root_question)
-                and (not only_leaf_nodes or is_leaf_node)
+                (
+                    (is_root and include_root_question)
+                    or (
+                        not is_root
+                        and (not only_leaf_nodes or is_leaf_node)
+                    )
+                )
                 and resource.question
             ):
                 content = self._prepare_question_html(resource, seen_images)
@@ -234,8 +240,8 @@ class APSResourceQuestionTreePrintReport(models.AbstractModel):
                     )
                     if entries and entries[-1]['is_root'] and page_break_after_root:
                         page_break_before = True
-                    title = effective_name
-                    if show_root_question_heading_only:
+                    title = effective_name if include_resource_name else ''
+                    if include_resource_name and show_root_question_heading_only:
                         _, root_label, _ = self.env[
                             'aps.exam.paper.import'
                         ]._resolve_page_label(title, 'question', False, False)
@@ -345,6 +351,7 @@ class APSResourceQuestionTreePrintReport(models.AbstractModel):
             'depth_to_print': depth_to_print,
             'include_id': data.get('include_id', False),
             'include_root_question': data.get('include_root_question', True),
+            'include_resource_name': data.get('include_resource_name', True),
             'show_root_question_heading_only': data.get(
                 'show_root_question_heading_only', False,
             ),

@@ -28,6 +28,11 @@ class APSResourceQuestionTreePrintWizard(models.TransientModel):
         string='Include root node Question',
         default=True,
     )
+    include_resource_name = fields.Boolean(
+        string='Include resource name',
+        default=True,
+        help='Print each resource name above its Question content.',
+    )
     show_root_question_heading_only = fields.Boolean(
         string='Show root question heading only',
         default=False,
@@ -65,6 +70,7 @@ class APSResourceQuestionTreePrintWizard(models.TransientModel):
             'depth_to_print': self.depth_to_print,
             'include_id': self.include_id,
             'include_root_question': self.include_root_question,
+            'include_resource_name': self.include_resource_name,
             'show_root_question_heading_only': self.show_root_question_heading_only,
             'only_leaf_nodes': self.only_leaf_nodes,
             'page_break_after_root': self.page_break_after_root,

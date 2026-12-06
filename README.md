@@ -116,7 +116,9 @@ On a resource form, choose **Action > Print Resource Question Tree...**.
 The wizard prints Question HTML from the root and descendants reached through
 **Linked Resources** only, using A4 portrait pages. Depth defaults to one child
 level; zero prints only the root. The leaf-only option includes only resources
-with no Linked Resources, within the selected depth.
+with no Linked Resources, within the selected depth. **Include root node
+Question** independently includes the selected resource's Question, even when
+that resource has Linked Resources and **Print only Leaf nodes** is enabled.
 
 Each printed resource starts with its title in larger, bold text (not an HTML
 heading tag), kept together with the first visible Question block. The remaining
@@ -133,9 +135,11 @@ changes in the printed question sequence. For example, `Q1a`, `Q2a.i`,
 `Q2a.ii`, `Q2b`, `Q5c.i`, and `Q5a` show headings **Q1**, **Q2**, **Q5**;
 repeated prefixes have no heading. The sequence is determined after depth,
 root/leaf filtering, and empty-content removal. An unrecognized first label
-keeps its full name. **Include ID#** still shows each resource's ID
-independently.
-This option defaults off and is remembered with the other wizard settings.
+keeps its full name. Disable **Include resource name** to omit all generated
+resource-name headings, including these root-question headings; Question HTML
+and optional ID markers remain. **Include ID#** still shows each resource's ID
+independently. The heading-only option defaults off, resource names default on,
+and both are remembered with the other wizard settings.
 
 Question images are embedded in the PDF; imported WebP images are converted to
 PNG for PDF compatibility. Identical image data is printed only at its first
