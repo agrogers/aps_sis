@@ -687,6 +687,126 @@ class TestAPSResourceSubmissionAutoScore(TransactionCase):
         self.assertEqual(self.child_sub_a.parent_submission_id, self.parent_submission)
         self.assertEqual(self.child_sub_b.parent_submission_id, self.parent_submission)
 
+    def test_assignment_links_all_reused_resources_directly_to_new_root_per_student(self):
+        original_paper = self.env['aps.resources'].create({'name': 'Original paper'})
+        exam = self.env['aps.resources'].create({'name': 'Reused questions exam'})
+        finalised_tag = self.env['aps.resource.tags'].create({'name': 'State:Finalised'})
+        self.parent_resource.write({
+            'parent_ids': [(6, 0, (original_paper | exam).ids)],
+            'primary_parent_id': original_paper.id,
+            'tag_ids': [(4, finalised_tag.id)],
+        })
+        second_student = self.env['res.partner'].create({
+            'name': 'Second Reused Exam Student',
+            'is_student': True,
+        })
+        label = 'Reused questions assignment'
+        original_task = self.env['aps.resource.task'].create({
+            'resource_id': original_paper.id,
+            'student_id': self.student.id,
+        })
+        original_submission = self.env['aps.resource.submission'].create({
+            'task_id': original_task.id,
+            'submission_label': label,
+        })
+        previous = self.env['aps.resource.submission']
+        for _attempt in range(2):
+            wizard = self.env['aps.assign.students.wizard'].create({
+                'resource_id': exam.id,
+                'custom_submission_name': label,
+                'submission_label': label,
+                'date_assigned': fields.Date.today(),
+                'date_due': fields.Date.add(fields.Date.today(), days=7),
+                'assigned_by': False,
+                'notify_student': False,
+                'student_line_ids': [
+                    (0, 0, {'student_id': self.student.id}),
+                    (0, 0, {'student_id': second_student.id}),
+                ],
+                'affected_resource_line_ids': [
+                    (0, 0, {
+                        'resource_id': resource.id,
+                        'selected': True,
+                        'sequence': sequence,
+                    })
+                    for sequence, resource in enumerate((
+                        self.child_resource_a, self.parent_resource, exam,
+                    ), 1)
+                ],
+            })
+
+            wizard.action_assign_students()
+
+            created = self.env['aps.resource.submission'].search([
+                ('submission_label', '=', label),
+                ('task_id.resource_id', 'in', (
+                    exam | self.parent_resource | self.child_resource_a
+                ).ids),
+                ('id', 'not in', previous.ids),
+            ])
+            self.assertEqual(len(created), 6)
+            for student in self.student | second_student:
+                student_submissions = created.filtered(
+                    lambda submission: submission.student_id == student
+                )
+                root = student_submissions.filtered(
+                    lambda submission: submission.resource_id == exam
+                )
+                group = student_submissions.filtered(
+                    lambda submission: submission.resource_id == self.parent_resource
+                )
+                part = student_submissions.filtered(
+                    lambda submission: submission.resource_id == self.child_resource_a
+                )
+                self.assertFalse(root.parent_submission_id)
+                self.assertEqual(group.state, 'complete')
+                self.assertEqual(part.state, 'assigned')
+                self.assertEqual(group.parent_submission_id, root)
+                self.assertEqual(part.parent_submission_id, root)
+            previous |= created
+        self.assertFalse(original_submission.parent_submission_id)
+        self.assertFalse(self.child_sub_a.parent_submission_id)
+
+    def test_assignment_without_root_keeps_existing_ancestor_linking(self):
+        grandchild = self.env['aps.resources'].create({
+            'name': 'Q1a.i',
+            'parent_ids': [(4, self.child_resource_a.id)],
+            'primary_parent_id': self.child_resource_a.id,
+        })
+        wizard = self.env['aps.assign.students.wizard'].create({
+            'resource_id': self.parent_resource.id,
+            'submission_label': 'Exam2025',
+            'date_assigned': fields.Date.today(),
+            'date_due': fields.Date.add(fields.Date.today(), days=7),
+            'assigned_by': False,
+            'notify_student': False,
+            'student_line_ids': [(0, 0, {'student_id': self.student.id})],
+            'affected_resource_line_ids': [
+                (0, 0, {'resource_id': self.parent_resource.id, 'selected': False}),
+                (0, 0, {'resource_id': self.child_resource_a.id, 'selected': True}),
+                (0, 0, {'resource_id': grandchild.id, 'selected': True}),
+            ],
+        })
+        existing = self.env['aps.resource.submission'].search([
+            ('task_id.student_id', '=', self.student.id),
+        ])
+
+        wizard.action_assign_students()
+
+        created = self.env['aps.resource.submission'].search([
+            ('task_id.student_id', '=', self.student.id),
+            ('id', 'not in', existing.ids),
+        ])
+        self.assertEqual(len(created), 2)
+        child = created.filtered(
+            lambda submission: submission.resource_id == self.child_resource_a
+        )
+        nested = created.filtered(
+            lambda submission: submission.resource_id == grandchild
+        )
+        self.assertEqual(child.parent_submission_id, self.parent_submission)
+        self.assertEqual(nested.parent_submission_id, child)
+
     def test_exam_condition_visibility_and_hidden_supporting_resources(self):
         hidden_tag = self.env['aps.resource.tags'].create({'name': 'Hide in Exams'})
         visible_support = self.env['aps.resources'].create({

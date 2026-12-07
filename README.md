@@ -177,6 +177,12 @@ format **[ID# 1234]** and matches each answer crop to the existing submission fo
 that resource and student. The latest marker carries forward across scanned
 images when a later image has no marker. Invalid IDs and missing or ambiguous
 student submissions are logged and skipped; the importer does not create submissions.
+Targets must match the resource ID, student, and exact **Submission Label** of
+the source paper (including any date in the label). Parent-submission links do
+not override that match. Multiple attempts with the same label are reported as
+ambiguous; a different label is never used as a fallback. The source exam
+resource itself is always skipped, including other attempts for that resource,
+so a cover-page ID cannot write crops into an exam paper submission.
 
 APEX is a comprehensive **student progress tracking and academic management system** built as a custom Odoo 18 addon. It extends the [OpenEducat](https://www.openeducat.org/) SIS (Student Information System) with:
 
@@ -370,6 +376,14 @@ or resource tags can recalculate the status.
 Affected Resources shows each resource's short **Name**, rather than its full
 hierarchy path. **URL** and **Resource Links** are hidden by default and can be
 enabled from the optional-column menu.
+
+When the initiating resource is selected, all other submissions created by
+that assignment link directly to its newly created submission for the same
+student, including Finalised question groups and nested question parts.
+Resource Main Parent links and earlier attempts do not determine these links.
+If the initiating resource is not selected, the existing nearest-ancestor
+linking behavior is retained; no additional submission is created for it.
+This applies to new assignments only and does not repair existing parent links.
 
 ### 2. Submission Lifecycle
 

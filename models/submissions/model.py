@@ -397,9 +397,9 @@ class APSResourceSubmission(models.Model):
         'aps.resource.submission',
         string='Parent Submission',
         index=True,
-        help='Submission of the parent resource within the same label group. '
-             'When the parent resource has no submission (e.g., it was not assigned), '
-             'the nearest existing ancestor submission is used instead.',
+        help='The initiating resource submission for the same student when assigned together. '
+             'If that resource was not assigned, the nearest existing ancestor '
+             'submission is used instead.',
     )
 
 # region - Computed Fields
@@ -910,8 +910,12 @@ class APSResourceSubmission(models.Model):
             resource = ancestor
         return False
 
-    def _link_created_parent_submissions(self):
+    def _link_created_parent_submissions(self, assignment_resource=None):
         """Set parent_submission_id on freshly created submissions.
+
+        When the initiating assignment resource was included, link all other
+        submissions directly to its newly created submission for that student.
+        Otherwise, resolve parents from the resource hierarchy.
 
         Builds a (resource_id, student_id) -> submission_id map from the newly
         created records so parents created in the same batch (which did not
@@ -919,6 +923,16 @@ class APSResourceSubmission(models.Model):
         linked, then resolves each record's nearest ancestor submission.
         """
         if not self:
+            return
+        if assignment_resource:
+            for submissions in self.grouped('student_id').values():
+                root = submissions.filtered(
+                    lambda submission: submission.resource_id == assignment_resource
+                )
+                if root:
+                    (submissions - root).write({'parent_submission_id': root.id})
+                else:
+                    submissions._link_created_parent_submissions()
             return
         resource_map = {}
         for record in self:

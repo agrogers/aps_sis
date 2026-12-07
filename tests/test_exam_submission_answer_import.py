@@ -4,6 +4,7 @@ import time
 from io import BytesIO
 from unittest.mock import patch
 
+from lxml import html
 from odoo.exceptions import UserError
 from odoo.tests.common import TransactionCase
 
@@ -201,6 +202,7 @@ class TestExamSubmissionAnswerImport(TransactionCase):
             target = self.env['aps.resource.submission'].create({
                 'task_id': task.id,
                 'parent_submission_id': self.source_submission.id,
+                'submission_label': self.source_submission.submission_label,
                 'answer': '<p>Existing answer.</p>',
                 'state': 'assigned',
             })
@@ -263,11 +265,13 @@ class TestExamSubmissionAnswerImport(TransactionCase):
                 type(self.source_submission),
                 '_detect_exam_answer_regions_by_resource_id',
                 side_effect=[
-                    (response, json.dumps(response), {
-                        'prompt_tokens': 100,
-                        'completion_tokens': 50,
-                        'estimated_cost': 0.001,
-                    })
+                    response if isinstance(response, Exception) else (
+                        response, json.dumps(response), {
+                            'prompt_tokens': 100,
+                            'completion_tokens': 50,
+                            'estimated_cost': 0.001,
+                        },
+                    )
                     for response in responses
                 ],
             ),
@@ -693,8 +697,10 @@ class TestExamSubmissionAnswerImport(TransactionCase):
         first = self._create_run(importer)
         self._process_run(first)
         first_crop = self._import_crops(target)[0]
-        self.assertIn('width: 25%', target.answer)
-        self.assertIn('max-width: 100%', target.answer)
+        first_image = html.fromstring(target.answer).xpath(
+            './/img[@src=$src]', src='/web/image/%s' % first_crop.id,
+        )[0]
+        self.assertEqual(first_image.get('style'), 'max-width: 100%;')
 
         second = self._create_run(importer)
         self._process_run(second)
@@ -705,7 +711,10 @@ class TestExamSubmissionAnswerImport(TransactionCase):
         self.assertIn('/web/image/%s' % crops[1].id, target.answer)
         self.assertIn('/web/image/%s' % manual_image.id, target.answer)
         self.assertIn('Existing answer.', target.answer)
-        self.assertEqual(target.answer.count('width: 25%'), 1)
+        replacement_image = html.fromstring(target.answer).xpath(
+            './/img[@src=$src]', src='/web/image/%s' % crops[1].id,
+        )[0]
+        self.assertEqual(replacement_image.get('style'), 'max-width: 100%;')
 
     def test_reimport_retains_previous_crop_when_run_ownership_is_unknown(self):
         importer, _section, target = self._create_import()
@@ -858,6 +867,125 @@ class TestExamSubmissionAnswerImport(TransactionCase):
         self.assertEqual(result['resource_id'], resource.id)
         self.assertEqual(result['submission_id'], target.id)
         self.assertEqual(result['status'], 'applied')
+
+    def test_resource_id_import_requires_source_label_not_parent_link(self):
+        self.source_submission.submission_label = 'Current exam (2026-12-08)'
+        resource, target = self._create_resource_id_target('Question reused across exams')
+        old_exam = self.env['aps.resource.submission'].create({
+            'task_id': self.source_submission.task_id.id,
+            'submission_label': 'Previous exam (2026-11-04)',
+        })
+        target.parent_submission_id = old_exam
+        old_target = self.env['aps.resource.submission'].create({
+            'task_id': target.task_id.id,
+            'submission_label': old_exam.submission_label,
+            'parent_submission_id': self.source_submission.id,
+            'answer': '<p>Previous exam answer.</p>',
+        })
+        old_answer = old_target.answer
+        run = self._create_resource_id_run()
+        self._process_resource_id_run(run, [self._mock_resource_id_detection(answers=[{
+            'printed_page_number': '2',
+            'resource_id': resource.id,
+            'is_unanswered': False,
+            'bbox': {'x1': 0, 'y1': 0, 'x2': 40, 'y2': 40},
+        }])])
+
+        self.assertEqual(self._import_results(run)[0]['submission_id'], target.id)
+        self.assertEqual(target.state, 'submitted')
+        self.assertEqual(len(self._resource_id_import_crops(target)), 1)
+        self.assertEqual(old_target.answer, old_answer)
+        self.assertFalse(self._resource_id_import_crops(old_target))
+
+    def test_resource_id_import_never_falls_back_to_other_exam_label(self):
+        self.source_submission.submission_label = 'Current exam (2026-12-08)'
+        resource, target = self._create_resource_id_target('Question with old attempt only')
+        target.write({
+            'submission_label': 'Previous exam (2026-11-04)',
+            'parent_submission_id': False,
+        })
+        original_answer = target.answer
+        run = self._create_resource_id_run()
+        self._process_resource_id_run(run, [self._mock_resource_id_detection(answers=[{
+            'printed_page_number': '2',
+            'resource_id': resource.id,
+            'is_unanswered': False,
+            'bbox': {'x1': 0, 'y1': 0, 'x2': 40, 'y2': 40},
+        }])])
+
+        self.assertEqual(self._import_results(run)[0]['status'], 'submission_not_found')
+        self.assertIn(self.source_submission.submission_label, run.exam_answer_import_result_log)
+        self.assertEqual(target.answer, original_answer)
+        self.assertEqual(target.state, 'assigned')
+        self.assertFalse(self._resource_id_import_crops(target))
+
+    def test_resource_id_matching_label_duplicates_are_ambiguous_even_with_parent_link(self):
+        self.source_submission.submission_label = 'Current exam (2026-12-08)'
+        resource, target = self._create_resource_id_target('Question with duplicate attempts')
+        duplicate = self.env['aps.resource.submission'].create({
+            'task_id': target.task_id.id,
+            'submission_label': self.source_submission.submission_label,
+        })
+        matches, error = self.source_submission._find_exam_resource_submission(resource)
+
+        self.assertEqual(error, 'ambiguous_submission')
+        self.assertEqual(set(matches.ids), {target.id, duplicate.id})
+
+    def test_source_exam_resource_is_skipped_and_does_not_block_question_reimport(self):
+        self.source_submission.submission_label = 'Current exam (2026-12-08)'
+        resource, target = self._create_resource_id_target('Question after cover page')
+        other_paper_attempt = self.env['aps.resource.submission'].create({
+            'task_id': self.source_submission.task_id.id,
+            'submission_label': self.source_submission.submission_label,
+            'answer': '<p>Do not modify the paper.</p>',
+        })
+        source_answer = self.source_submission.answer
+        paper_answer = other_paper_attempt.answer
+        response = self._mock_resource_id_detection(
+            markers=[
+                {'resource_id': self.parent_resource.id, 'printed_page_number': '1'},
+                {'resource_id': resource.id, 'printed_page_number': '2'},
+            ],
+            answers=[
+                {
+                    'printed_page_number': '1',
+                    'resource_id': self.parent_resource.id,
+                    'is_unanswered': False,
+                    'bbox': {'x1': 0, 'y1': 0, 'x2': 40, 'y2': 40},
+                },
+                {
+                    'printed_page_number': '1',
+                    'resource_id': self.parent_resource.id,
+                    'is_unanswered': True,
+                },
+                {
+                    'printed_page_number': '2',
+                    'resource_id': resource.id,
+                    'is_unanswered': False,
+                    'bbox': {'x1': 0, 'y1': 40, 'x2': 100, 'y2': 80},
+                },
+            ],
+        )
+        first_run = self._create_resource_id_run()
+        self._process_resource_id_run(first_run, [response])
+        first_crop = self._resource_id_import_crops(target)[0]
+        second_run = self._create_resource_id_run()
+        self._process_resource_id_run(second_run, [response])
+
+        self.assertEqual(
+            [result['status'] for result in self._import_results(second_run)],
+            ['source_resource_skipped', 'source_resource_skipped', 'applied'],
+        )
+        self.assertEqual(self.source_submission.answer, source_answer)
+        self.assertEqual(other_paper_attempt.answer, paper_answer)
+        self.assertFalse(self._resource_id_import_crops(other_paper_attempt))
+        self.assertNotIn('/web/image/%s' % first_crop.id, target.answer)
+        replacement_crop = self._resource_id_import_crops(target)[-1]
+        replacement_image = html.fromstring(target.answer).xpath(
+            './/img[@src=$src]', src='/web/image/%s' % replacement_crop.id,
+        )[0]
+        self.assertEqual(replacement_image.get('style'), 'max-width: 100%;')
+        self.assertIn('0 result(s) need review', second_run.result_message)
 
     def test_resource_id_carries_forward_from_previous_scanned_image(self):
         resource, target = self._create_resource_id_target('Continued resource')

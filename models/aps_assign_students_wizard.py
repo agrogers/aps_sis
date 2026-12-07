@@ -581,10 +581,9 @@ class APSAssignStudentsWizard(models.TransientModel):
                 })
         if submission_values:
             created_submissions = submission_model.create(submission_values)
-            # Link each submission to its parent submission (nearest existing
-            # ancestor within the same label group). Parent submissions were
-            # created in the same batch, so a post-create pass is required.
-            created_submissions._link_created_parent_submissions()
+            created_submissions._link_created_parent_submissions(
+                assignment_resource=top_level_resource,
+            )
             status_groups = created_submissions.grouped(
                 lambda submission: selected_lines[submission.resource_id.id].due_status
             )

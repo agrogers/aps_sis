@@ -549,25 +549,14 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
 
     def _find_exam_resource_submission(self, resource):
         self.ensure_one()
+        if resource == self.resource_id:
+            return self.env['aps.resource.submission'], 'source_resource_skipped'
         candidates = self.env['aps.resource.submission'].sudo().search([
             ('id', '!=', self.id),
             ('task_id.resource_id', '=', resource.id),
             ('task_id.student_id', '=', self.student_id.id),
+            ('submission_label', '=', self.submission_label or False),
         ])
-        source_tree = candidates.filtered(
-            self._exam_answer_submission_belongs_to_source
-        )
-        if source_tree:
-            candidates = source_tree
-        elif candidates.filtered('parent_submission_id'):
-            candidates = self.env['aps.resource.submission']
-        else:
-            same_label = candidates.filtered(
-                lambda submission: submission.submission_label == self.submission_label
-            )
-            if same_label:
-                candidates = same_label
-
         if not candidates:
             return candidates, 'submission_not_found'
         if len(candidates) != 1:
@@ -608,6 +597,7 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
             'answer_invalid': _('Invalid answer detection'),
             'resource_id_not_found': _('No resource ID marker was available'),
             'resource_not_found': _('The printed resource ID was not found'),
+            'source_resource_skipped': _('Skipped the source exam paper resource'),
             'page_not_found': _('Printed page not found'),
             'ambiguous_page': _('Printed page is ambiguous'),
             'question_not_found': _('Question was not matched'),
@@ -803,6 +793,12 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
                 'detail': _('No resource ID was visible in the scans before this answer.'),
             })
             return result, False
+        if resource_id == self.resource_id.id:
+            result.update({
+                'status': 'source_resource_skipped',
+                'detail': _('The exam paper itself is never a target for imported answer crops.'),
+            })
+            return result, False
         if not isinstance(is_unanswered, bool):
             result['detail'] = _('The answer detection has an invalid is_unanswered value.')
             return result, False
@@ -920,7 +916,16 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
         if target_error:
             for result in results:
                 result['status'] = target_error
-                result['detail'] = _('Resource: %s') % owner_label
+                if resource:
+                    result['detail'] = _(
+                        'Resource: %(resource)s. Student: %(student)s. Required label: %(label)s.'
+                    ) % {
+                        'resource': owner_label,
+                        'student': self.student_id.display_name,
+                        'label': self.submission_label or _('(no label)'),
+                    }
+                else:
+                    result['detail'] = _('Resource: %s') % owner_label
             return
 
         target = targets[0].with_user(self.env.uid)
@@ -1027,7 +1032,7 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
                     })
                     image_html.append(
                         '<p><img src="/web/image/%s" class="img-fluid" '
-                        'style="max-width: 100%%; width: 25%%;" alt="%s"></img></p>'
+                        'style="max-width: 100%%;" alt="%s"></img></p>'
                         % (
                             attachment.id,
                             escape(
@@ -1220,7 +1225,8 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
             })
 
         safe_to_replace = all(
-            result['status'] in ('pending', 'pending_blank') for result in results
+            result['status'] in ('pending', 'pending_blank', 'source_resource_skipped')
+            for result in results
         )
         answer_groups = {}
         for pending in sorted(pending_answers, key=self._exam_answer_crop_sort_key):
@@ -1264,7 +1270,9 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
             'answer_import_results': results,
         }, ensure_ascii=False, indent=2)
         issue_count = sum(
-            result['status'] not in ('applied', 'blank_applied', 'blank_preserved')
+            result['status'] not in (
+                'applied', 'blank_applied', 'blank_preserved', 'source_resource_skipped',
+            )
             for result in results
         )
         summary = _(
