@@ -1,4 +1,4 @@
-import { Component, onWillStart, onWillUnmount, useState } from "@odoo/owl";
+import { Component, onMounted, onWillStart, onWillUnmount, useRef, useState } from "@odoo/owl";
 import { useService } from "@web/core/utils/hooks";
 import { registry } from "@web/core/registry";
 import { _t } from "@web/core/l10n/translation";
@@ -12,9 +12,22 @@ export class ExamSectionPagePicker extends Component {
     static props = {
         documentType: { type: String },
         pages: { type: Array },
+        scrollTop: { type: Number },
+        onScroll: { type: Function },
         close: { type: Function },
         onSelect: { type: Function },
     };
+
+    setup() {
+        this.pageGrid = useRef("pageGrid");
+        onMounted(() => {
+            this.pageGrid.el.scrollTop = this.props.scrollTop;
+        });
+    }
+
+    onGridScroll(event) {
+        this.props.onScroll(event.currentTarget.scrollTop);
+    }
 
     selectPage(page) {
         this.props.onSelect(page);
@@ -47,6 +60,7 @@ export class ExamSectionRegionEditor extends Component {
             edits: {},
             additions: [],
             pageClipboard: [],
+            pagePickerScrollOffsets: { question: 0, mark_scheme: 0 },
             saving: false,
             savingLabel: false,
         });
@@ -110,6 +124,10 @@ export class ExamSectionRegionEditor extends Component {
         this.dialog.add(ExamSectionPagePicker, {
             documentType,
             pages: this.state.data?.pages?.[documentType] || [],
+            scrollTop: this.state.pagePickerScrollOffsets[documentType],
+            onScroll: (scrollTop) => {
+                this.state.pagePickerScrollOffsets[documentType] = scrollTop;
+            },
             onSelect: (page) => this.stagePage(documentType, page),
         });
     }

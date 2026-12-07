@@ -5,7 +5,7 @@
                 <div class="text-muted mb-3">
                     Choose a rendered page. The standard crop will be added and can be adjusted before saving.
                 </div>
-                <div class="o_exam_region_page_grid">
+                <div class="o_exam_region_page_grid" t-ref="pageGrid" t-on-scroll="onGridScroll">
                     <t t-foreach="props.pages || []" t-as="page" t-key="page.id">
                         <button type="button" class="o_exam_region_page_card" t-on-click="() => this.selectPage(page)">
                             <div class="o_exam_region_page_card_title">
