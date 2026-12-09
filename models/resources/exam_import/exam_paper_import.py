@@ -68,8 +68,8 @@ class APSExamPaperImport(models.Model):
     )
     ocr_ai_model_id = fields.Many2one(
         'aps.ai.model', string='OCR Vision Model',
-        domain="[('enabled', '=', True), ('provider_id.enabled', '=', True), ('supports_vision', '=', True)]",
-        help='Optional vision-capable model used to convert imported question and mark-scheme images to text.',
+        domain="[('enabled', '=', True), ('provider_id.enabled', '=', True), ('supports_vision', '=', True), ('supports_ocr', '=', True)]",
+        help='Optional vision-capable OCR model used to convert imported question and mark-scheme images to text.',
     )
     analysis_scope = fields.Selection([
         ('all', 'All Pages'),

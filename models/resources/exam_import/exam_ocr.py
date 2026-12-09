@@ -52,8 +52,14 @@ class APSExamPaperImportOcr(models.Model):
         if not sections:
             raise UserError(_('No sections require OCR.'))
         model = self.ocr_ai_model_id or self.single_page_ai_model_id or self.ai_model_id
-        if not model or not model.enabled or not model.provider_id.enabled or not model.supports_vision:
-            raise UserError(_('Select an enabled vision-capable OCR model first.'))
+        if (
+            not model
+            or not model.enabled
+            or not model.provider_id.enabled
+            or not model.supports_vision
+            or not model.supports_ocr
+        ):
+            raise UserError(_('Select an enabled vision-capable model marked for OCR first.'))
         run = self.env['aps.ai.run'].sudo().create({
             'import_id': self.id, 'ocr_section_ids': [(6, 0, sections.ids)],
             'processor_key': 'exam_ocr', 'run_type': 'ocr', 'ai_model_id': model.id,
@@ -78,8 +84,14 @@ class APSExamPaperImportOcr(models.Model):
     def _ocr_section(self, section, model=None):
         section.ensure_one()
         model = model or self.ocr_ai_model_id or self.single_page_ai_model_id or self.ai_model_id
-        if not model or not model.enabled or not model.provider_id.enabled or not model.supports_vision:
-            raise UserError(_('Select an enabled vision-capable OCR model first.'))
+        if (
+            not model
+            or not model.enabled
+            or not model.provider_id.enabled
+            or not model.supports_vision
+            or not model.supports_ocr
+        ):
+            raise UserError(_('Select an enabled vision-capable model marked for OCR first.'))
         resource = self._ocr_resource_for_section(section)
         question_images = self._section_images_from_resource_html(resource, section, 'question')
         answer_images = self._section_images_from_resource_html(resource, section, 'answer')

@@ -94,6 +94,18 @@ class APSLearningAsset(models.Model):
         groups='aps_sis.group_aps_teacher',
         help='Record ID for the origin context; this is not a foreign-key relationship.',
     )
+    context_model = fields.Char(
+        string='Context Model',
+        index=True,
+        groups='aps_sis.group_aps_teacher',
+        help='Technical model name of the record that initiated the tutor session.',
+    )
+    context_res_id = fields.Integer(
+        string='Context Record ID',
+        index=True,
+        groups='aps_sis.group_aps_teacher',
+        help='Record ID of the initiating context; this is not a foreign-key relationship.',
+    )
     active = fields.Boolean(
         default=True,
         help='Archived assets are excluded from normal searches and future reuse.',
@@ -106,4 +118,13 @@ class APSLearningAsset(models.Model):
                 if not asset.origin_model or not asset.origin_res_id or asset.origin_res_id < 1:
                     raise ValidationError(
                         _('Origin Model and a positive Origin Record ID must be provided together.')
+                    )
+
+    @api.constrains('context_model', 'context_res_id')
+    def _check_context_reference(self):
+        for asset in self:
+            if asset.context_model or asset.context_res_id:
+                if not asset.context_model or not asset.context_res_id or asset.context_res_id < 1:
+                    raise ValidationError(
+                        _('Context Model and a positive Context Record ID must be provided together.')
                     )

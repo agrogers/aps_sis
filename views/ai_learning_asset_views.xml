@@ -47,6 +47,8 @@
                         <field name="generation_cost_basis" invisible="creation_method != 'ai_tutor'"/>
                         <field name="origin_model" groups="aps_sis.group_aps_teacher"/>
                         <field name="origin_res_id" groups="aps_sis.group_aps_teacher"/>
+                        <field name="context_model" groups="aps_sis.group_aps_teacher"/>
+                        <field name="context_res_id" groups="aps_sis.group_aps_teacher"/>
                     </group>
                     <group>
                         <field name="active"/>

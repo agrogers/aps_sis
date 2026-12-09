@@ -35,6 +35,8 @@ class TestAPSLearningAsset(TransactionCase):
             'generation_model': 'test-image-model',
             'origin_model': 'aps.resources',
             'origin_res_id': 42,
+            'context_model': 'quiz.quiz',
+            'context_res_id': 123,
         })
 
         self.assertTrue(asset.image)
@@ -43,14 +45,37 @@ class TestAPSLearningAsset(TransactionCase):
         self.assertEqual(asset.creation_method, 'ai_tutor')
         self.assertEqual(asset.origin_model, 'aps.resources')
         self.assertEqual(asset.origin_res_id, 42)
+        self.assertEqual(asset.context_model, 'quiz.quiz')
+        self.assertEqual(asset.context_res_id, 123)
 
-    def test_origin_model_and_record_id_must_be_provided_together(self):
-        with self.assertRaises(ValidationError):
-            self.env['aps.learning.asset'].create({
-                'name': 'Incomplete Origin',
-                'image': self.image,
-                'origin_model': 'aps.resources',
-            })
+    def test_origin_and_context_model_and_record_id_must_be_valid_pairs(self):
+        invalid_values = (
+            {'origin_model': 'aps.resources'},
+            {'origin_model': 'aps.resources', 'origin_res_id': 0},
+            {'origin_res_id': 42},
+            {'context_model': 'learning.objective'},
+            {'context_model': 'learning.objective', 'context_res_id': 0},
+            {'context_res_id': 42},
+        )
+        for index, values in enumerate(invalid_values):
+            with self.subTest(values=values), self.assertRaises(ValidationError):
+                self.env['aps.learning.asset'].create({
+                    'name': f'Invalid Reference {index}',
+                    'image': self.image,
+                    **values,
+                })
+
+    def test_context_reference_is_model_agnostic(self):
+        for model_name in ('aps.resources', 'quiz.quiz', 'learning.objective'):
+            with self.subTest(model=model_name):
+                asset = self.env['aps.learning.asset'].create({
+                    'name': f'Asset for {model_name}',
+                    'image': self.image,
+                    'context_model': model_name,
+                    'context_res_id': 42,
+                })
+                self.assertEqual(asset.context_model, model_name)
+                self.assertEqual(asset.context_res_id, 42)
 
     def test_students_can_read_shared_assets_but_not_create_or_edit(self):
         asset = self.env['aps.learning.asset'].create({

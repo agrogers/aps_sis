@@ -128,7 +128,7 @@ class TestAIWordCount(TransactionCase):
             'mimetype': 'image/jpeg',
         })
         resource = self._create_resource('')
-        self.model.write({'supports_vision': True})
+        self.model.write({'supports_vision': True, 'supports_ocr': True})
         image_src = f'/web/content/{attachment.id}?download=false'
         base_url = self.env['ir.config_parameter'].sudo().get_param('web.base.url') or 'http://localhost:8069'
         same_origin_src = '%s%s' % (base_url.rstrip('/'), image_src)
@@ -164,6 +164,45 @@ class TestAIWordCount(TransactionCase):
                 ['<img src="https://example.invalid/web/content/1?download=false">'],
                 model_id=self.model.id,
             )
+
+    def test_ocr_fallback_skips_vision_models_not_marked_for_ocr(self):
+        self.model.write({'supports_vision': True})
+        ocr_model = self.env['aps.ai.model'].create({
+            'name': 'Word count OCR model',
+            'model_key': 'test/word-count-ocr-model',
+            'provider_id': self.provider.id,
+            'supports_vision': True,
+            'supports_ocr': True,
+        })
+        resource = self._create_resource('')
+        resource.write({'ai_model_ids': [(6, 0, [self.model.id, ocr_model.id])]})
+
+        with (
+            patch.object(
+                type(resource),
+                '_get_submission_image_bytes',
+                autospec=True,
+                return_value=(b'image bytes', 'image/png'),
+            ),
+            patch.object(
+                type(self.model),
+                '_execute_logged_router_call',
+                autospec=True,
+                return_value={'response_json': {}},
+            ) as execute,
+            patch.object(
+                type(self.model),
+                '_extract_message_content',
+                return_value='Recognized text.',
+            ),
+        ):
+            result = resource._ocr_ai_answer_images(
+                ['<img src="/web/image/101/answer.png">'],
+                model_id=self.model.id,
+            )
+
+        self.assertEqual(result, 'Recognized text.')
+        self.assertEqual(execute.call_args.args[0], ocr_model)
 
     def test_unselected_prompt_does_not_append_a_count(self):
         resource = self._create_resource('<p>One two three.</p>', with_word_count=False)

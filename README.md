@@ -312,6 +312,7 @@ Records a **single student attempt** at a resource. This is the primary data sou
 | Avatar | `aps.avatar` | Gamification avatars linked to students |
 | Avatar Category | `aps.avatar.category` | Groups avatars into themed sets |
 | Time Tracking | `aps.time.tracking` | Per-subject study-time log entries |
+| Reusable Learning Asset | `aps.learning.asset` | Stores shared images and private AI Tutor-generated assets; tutor assets retain generic initiating model/record metadata separately from their originating tutor message |
 | Dashboard (transient) | `aps.dashboard` | Aggregated KPI values for UI rendering |
 | Assign Wizard (transient) | `aps.assign.students.wizard` | Bulk resource → student assignment |
 | Submission Mass Update Wizard | `aps.submission.mass.update.wizard` | Batch grade/update submissions |
@@ -348,6 +349,11 @@ Records a **single student attempt** at a resource. This is the primary data sou
 | Tags / Types | Read | Full CRUD |
 
 Record-level rules enforce that students can only access their own task and submission records.
+AI Tutor-generated learning assets remain private to their tutor owner. Their
+`context_model` and `context_res_id` fields record the initiating business
+record without a model-specific foreign key; `origin_model` and `origin_res_id`
+continue to identify the tutor message that generated the asset. Automated
+asset discovery and reuse from these links are future work.
 
 ---
 
@@ -408,7 +414,7 @@ To mark a paper from scans without a resource-level question, model answer, rubr
 
 The system analyzes one image at a time, appends question-level feedback, and uses an Odoo table of contents with Q1/Q2 as H1, lettered parts as H2, and roman-numeral subparts as H3. A final pass summarizes performance and question-group marks. The saved score and maximum are calculated from the validated question marks and printed mark allocations. Marking starts automatically on submission; a teacher can also run it again.
 
-An unclear question or missing/unreadable maximum mark does not stop analysis of the remaining questions or pages. The answer is assessed qualitatively where possible, flagged for teacher review, and shown in the feedback. Known-mark subtotals exclude unscored items; no complete paper score is saved when any item or page remains unassessed. The OCR Required resource tag does not trigger transcription for this action. Because no official marking scheme is supplied, AI marks are indicative and should be reviewed by a teacher.
+An unclear question or missing/unreadable maximum mark does not stop analysis of the remaining questions or pages. The answer is assessed qualitatively where possible, flagged for teacher review, and shown in the feedback. Known-mark subtotals exclude unscored items; no complete paper score is saved when any item or page remains unassessed. The OCR Required resource tag does not trigger transcription for this action. Separate submission and exam-import OCR flows require a model marked **Supports OCR**; vision models must also have **Supports Vision** enabled. Because no official marking scheme is supplied, AI marks are indicative and should be reviewed by a teacher.
 
 ### 4. Progress Tracking
 

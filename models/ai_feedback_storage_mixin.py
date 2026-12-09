@@ -144,14 +144,23 @@ class APSAIFeedbackStorageMixin(models.AbstractModel):
 
         model_service = self.env['aps.ai.model']
         model = model_service.browse(model_id).exists() if model_id else model_service.browse()
-        if not model or not model.supports_vision or not model.enabled or not model.provider_id.enabled:
+        if (
+            not model
+            or not model.supports_vision
+            or not model.supports_ocr
+            or not model.enabled
+            or not model.provider_id.enabled
+        ):
             candidates = model_service._get_generation_candidates(
                 resource=resource,
                 require_vision=True,
+                require_ocr=True,
             )
             model = candidates[:1]
         if not model:
-            raise UserError(_('Select an enabled vision-capable AI model to count words in submitted images.'))
+            raise UserError(_(
+                'Select an enabled vision-capable AI model marked for OCR to transcribe submitted images.'
+            ))
 
         result = model._execute_logged_router_call({
             'model': model.model_key,
