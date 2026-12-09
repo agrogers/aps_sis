@@ -255,7 +255,7 @@ class APSExamPaperSection(models.Model):
                 'width': page.width,
                 'height': page.height,
                 'image_url': '/web/content/%s?download=false' % page.attachment_id.id,
-                'default_region': self._default_editor_region(page),
+                'default_region': self._default_new_page_region(page),
                 'exclusion_regions': [dict(region) for region in (page.exclusion_regions or [])],
             }
             for page in pages.filtered(lambda item: item.document_type == document_type).sorted(
@@ -276,6 +276,20 @@ class APSExamPaperSection(models.Model):
             'x2': page.width - right_inset,
             'y2': page.height - bottom_inset,
         }
+
+    def _default_new_page_region(self, page):
+        """Return a new-page crop that stops at the first lower exclusion zone."""
+        region = self._default_editor_region(page)
+        exclusion_starts = [
+            zone['y1']
+            for zone in (page.exclusion_regions or [])
+            if isinstance(zone, dict)
+            and isinstance(zone.get('y1'), (int, float))
+            and zone['y1'] > region['y1']
+        ]
+        if exclusion_starts:
+            region['y2'] = min(region['y2'], min(exclusion_starts))
+        return region
 
     def _editor_regions(self, document_type, pages):
         field_name = 'question_regions' if document_type == 'question' else 'answer_regions'

@@ -700,7 +700,8 @@ class TestExamSubmissionAnswerImport(TransactionCase):
         first_image = html.fromstring(target.answer).xpath(
             './/img[@src=$src]', src='/web/image/%s' % first_crop.id,
         )[0]
-        self.assertEqual(first_image.get('style'), 'max-width: 100%;')
+        self.assertEqual(first_image.get('style'), 'max-width: 100%; height: auto;')
+        self.assertNotRegex(first_image.get('style'), r'(?<!-)width\s*:')
 
         second = self._create_run(importer)
         self._process_run(second)
@@ -714,7 +715,8 @@ class TestExamSubmissionAnswerImport(TransactionCase):
         replacement_image = html.fromstring(target.answer).xpath(
             './/img[@src=$src]', src='/web/image/%s' % crops[1].id,
         )[0]
-        self.assertEqual(replacement_image.get('style'), 'max-width: 100%;')
+        self.assertEqual(replacement_image.get('style'), 'max-width: 100%; height: auto;')
+        self.assertNotRegex(replacement_image.get('style'), r'(?<!-)width\s*:')
 
     def test_reimport_retains_previous_crop_when_run_ownership_is_unknown(self):
         importer, _section, target = self._create_import()
@@ -984,7 +986,8 @@ class TestExamSubmissionAnswerImport(TransactionCase):
         replacement_image = html.fromstring(target.answer).xpath(
             './/img[@src=$src]', src='/web/image/%s' % replacement_crop.id,
         )[0]
-        self.assertEqual(replacement_image.get('style'), 'max-width: 100%;')
+        self.assertEqual(replacement_image.get('style'), 'max-width: 100%; height: auto;')
+        self.assertNotRegex(replacement_image.get('style'), r'(?<!-)width\s*:')
         self.assertIn('0 result(s) need review', second_run.result_message)
 
     def test_resource_id_carries_forward_from_previous_scanned_image(self):

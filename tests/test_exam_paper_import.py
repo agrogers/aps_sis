@@ -729,6 +729,40 @@ class TestExamPaperImport(TransactionCase):
             {'x1': 75, 'y1': 85, 'x2': 925, 'y2': 1400},
         )
 
+    def test_new_page_default_stops_at_first_exclusion_zone_below_top(self):
+        job = self.env['aps.exam.paper.import'].create({
+            'name': 'Region picker exclusion paper', 'resource_id': self.resource.id,
+            'question_attachment_id': self._attachment('picker-zone-que.pdf').id,
+            'mark_scheme_attachment_id': self._attachment('picker-zone-rms.pdf').id,
+        })
+        question_attachment = self.env['ir.attachment'].create({
+            'name': 'question-zone-page.png', 'type': 'binary', 'datas': b'aGVsbG8=',
+            'mimetype': 'image/png',
+        })
+        self.env['aps.exam.paper.page'].create({
+            'import_id': job.id, 'document_type': 'question', 'page_number': 2,
+            'render_dpi': 150, 'width': 1000, 'height': 1500,
+            'attachment_id': question_attachment.id,
+            'exclusion_regions': [
+                {'y1': 20, 'y2': 40},
+                {'y1': 85, 'y2': 100},
+                {'y1': 900, 'y2': 950},
+                {'y1': 600, 'y2': 650},
+            ],
+        })
+        section = self.env['aps.exam.paper.section'].create({
+            'import_id': job.id, 'sequence': 1, 'source_key': 'picker-zone',
+            'display_label': 'Q1',
+            'question_regions': [{
+                'page_number': 2, 'x1': 100, 'y1': 120, 'x2': 900, 'y2': 500,
+            }],
+        })
+
+        data = section.get_region_editor_data()
+
+        self.assertEqual(data['pages']['question'][0]['default_region']['y2'], 600)
+        self.assertEqual(data['regions']['question'][0]['default_region']['y2'], 1400)
+
     def test_individual_page_analysis_returns_progress_dialog_action(self):
         job = self.env['aps.exam.paper.import'].create({
             'name': 'Single page analysis paper', 'resource_id': self.resource.id,

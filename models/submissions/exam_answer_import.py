@@ -1032,7 +1032,7 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
                     })
                     image_html.append(
                         '<p><img src="/web/image/%s" class="img-fluid" '
-                        'style="max-width: 100%%;" alt="%s"></img></p>'
+                        'style="max-width: 100%%; height: auto;" alt="%s"></img></p>'
                         % (
                             attachment.id,
                             escape(
