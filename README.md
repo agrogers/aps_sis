@@ -34,6 +34,45 @@
 
 ## Overview
 
+### Exam Builder
+
+Teachers can open **APEX LMS > Exam Builder**, or use **Exam Builder** on a
+resource whose type is **Exam**. Select an existing exam, then filter available
+resources by tags and types using the same searchable multiselect as Markbook
+and Matrix, and filter by subject. Filters match any selected tag, type, or
+subject; the selected dimensions combine with AND. The **Linked Resources**
+filter shows all resources, only resources with linked children, or only
+resources without linked children. Empty tag, type, and subject selections are
+unrestricted. Filter choices are remembered in the browser. Selected filter
+tags are highlighted. Selected Tags and Subjects move to the top two seconds
+after the latest click; Resource Types retain their original ordering.
+
+Select available resources on the right and click **Add Selected**. Their
+linked children are included automatically on the left, and included resources
+are removed from the available list. Overlapping trees are allowed; repeated
+resources are marked **Duplicate**. Supporting resources are not included.
+The left pane shows **Total Out Of**, summed from leaf resources only so a
+parent's marks are not counted again when they duplicate its children's marks.
+All additions, removals, and order changes save immediately.
+
+Drag handles apply **only to first-level resources on the left**. Children
+must be reordered in their own resource form. There is no dragging on the
+right or between lists. Ordering changes the resource's global sequence, so
+other trees using that resource can also change order.
+
+Removing a child offers **Cancel**, **Remove Whole Tree**, or **Remove Just
+This Child**. The last option removes the containing first-level parent from
+the exam, expands ancestors on the excluded child's paths, and links retained
+branches individually. Unrelated subtrees keep their children. Original source
+trees are unchanged and no resources are deleted. A shared child can remain
+included through another first-level tree; the dialog warns about this.
+Exam marks are not automatically recalculated.
+
+Resource links open the full resource form in a dialog; browser **Open Link
+in New Tab** opens a full-page form. **Print Exam** opens the existing
+**Print Resource Question Tree** wizard with its usual options. Upgrade
+`aps_sis` and reload web assets after deployment.
+
 ### Subject Overview cohort Term highlights
 
 Enable **Show in Subject Overview and Course Explorer** on a resource to show

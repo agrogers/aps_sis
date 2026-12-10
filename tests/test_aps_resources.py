@@ -2300,3 +2300,166 @@ class TestAPSResource(TransactionCase):
         })
         self.assertFalse(child.subjects)
         self.assertFalse(child.tag_ids)
+
+    def test_past_paper_question_tags_follow_direct_child_union(self):
+        question_type = self.env['aps.resource.types'].create({
+            'name': 'Question (Past Paper)',
+        })
+        tags = self.env['aps.resource.tags'].create([
+            {'name': 'Shared child tag'},
+            {'name': 'Removed child tag'},
+            {'name': 'Added child tag'},
+        ])
+        parent = self.env['aps.resources'].create({
+            'name': 'Past Paper Question',
+            'type_id': question_type.id,
+        })
+        first_child = self.env['aps.resources'].create({
+            'name': 'Part A',
+            'parent_ids': [(6, 0, [parent.id])],
+            'tag_ids': [(6, 0, (tags[0] | tags[1]).ids)],
+        })
+        second_child = self.env['aps.resources'].create({
+            'name': 'Part B',
+            'parent_ids': [(6, 0, [parent.id])],
+            'tag_ids': [(6, 0, [tags[0].id])],
+        })
+
+        self.assertEqual(set(parent.tag_ids.ids), set((tags[0] | tags[1]).ids))
+
+        first_child.write({
+            'tag_ids': [(6, 0, (tags[0] | tags[2]).ids)],
+        })
+        self.assertEqual(set(parent.tag_ids.ids), set((tags[0] | tags[2]).ids))
+
+        first_child.write({'tag_ids': [(5, 0, 0)]})
+        self.assertEqual(parent.tag_ids, tags[0])
+
+        second_child.write({'tag_ids': [(5, 0, 0)]})
+        self.assertFalse(parent.tag_ids)
+
+    def test_past_paper_tag_rollup_is_direct_and_type_limited(self):
+        question_type = self.env['aps.resource.types'].create({
+            'name': 'Question (Past Paper)',
+        })
+        paper_type = self.env['aps.resource.types'].create({'name': 'Past Paper'})
+        tag = self._make_tag('Past Paper child tag')
+        grandparent = self.env['aps.resources'].create({
+            'name': 'Past Paper Question ancestor',
+            'type_id': question_type.id,
+        })
+        parent = self.env['aps.resources'].create({
+            'name': 'Past Paper Question',
+            'type_id': question_type.id,
+            'parent_ids': [(6, 0, [grandparent.id])],
+        })
+        child = self.env['aps.resources'].create({
+            'name': 'Question Part',
+            'parent_ids': [(6, 0, [parent.id])],
+            'tag_ids': [(6, 0, [tag.id])],
+        })
+
+        self.assertIn(tag, parent.tag_ids)
+        self.assertNotIn(tag, grandparent.tag_ids)
+
+        paper = self.env['aps.resources'].create({
+            'name': 'Past Paper',
+            'type_id': paper_type.id,
+        })
+        self.env['aps.resources'].create({
+            'name': 'Paper Section',
+            'parent_ids': [(6, 0, [paper.id])],
+            'tag_ids': [(6, 0, [tag.id])],
+        })
+        self.assertNotIn(tag, paper.tag_ids)
+
+    def test_parent_tag_edits_do_not_update_children(self):
+        question_type = self.env['aps.resource.types'].create({
+            'name': 'Question (Past Paper)',
+        })
+        child_tag = self._make_tag('Child tag')
+        parent_tag = self._make_tag('Manual parent tag')
+        parent = self.env['aps.resources'].create({
+            'name': 'Past Paper Question',
+            'type_id': question_type.id,
+        })
+        child = self.env['aps.resources'].create({
+            'name': 'Question Part',
+            'parent_ids': [(6, 0, [parent.id])],
+            'tag_ids': [(6, 0, [child_tag.id])],
+        })
+        self.assertIn(child_tag, child.tag_ids)
+        self.assertIn(child, parent.child_ids)
+
+        parent.write({'tag_ids': [(6, 0, [parent_tag.id])]})
+
+        self.assertEqual(child.tag_ids, child_tag)
+        self.assertEqual(parent.tag_ids, parent_tag)
+
+    def test_past_paper_parent_reconciles_tags_after_child_unlink(self):
+        question_type = self.env['aps.resource.types'].create({
+            'name': 'Question (Past Paper)',
+        })
+        tag = self._make_tag('Detached child tag')
+        parent = self.env['aps.resources'].create({
+            'name': 'Past Paper Question',
+            'type_id': question_type.id,
+        })
+        child = self.env['aps.resources'].create({
+            'name': 'Question Part',
+            'parent_ids': [(6, 0, [parent.id])],
+            'tag_ids': [(6, 0, [tag.id])],
+        })
+        self.assertIn(tag, parent.tag_ids)
+
+        child.write({
+            'parent_ids': [(5, 0, 0)],
+            'primary_parent_id': False,
+        })
+
+        self.assertFalse(parent.tag_ids)
+
+    def test_past_paper_tag_backfill_synchronizes_existing_resources(self):
+        question_type = self.env['aps.resource.types'].create({
+            'name': 'Question (Past Paper)',
+        })
+        tag = self._make_tag('Existing child tag')
+        resources = self.env['aps.resources'].with_context(
+            _skip_past_paper_tag_sync=True,
+        )
+        parent = resources.create({
+            'name': 'Existing Past Paper Question',
+            'type_id': question_type.id,
+        })
+        resources.create({
+            'name': 'Existing Question Part',
+            'parent_ids': [(6, 0, [parent.id])],
+            'tag_ids': [(6, 0, [tag.id])],
+        })
+        self.assertFalse(parent.tag_ids)
+
+        parent.with_context(
+            _skip_past_paper_tag_sync=False,
+        )._sync_past_paper_question_parent_tags()
+
+        self.assertEqual(parent.tag_ids, tag)
+
+    def test_past_paper_parent_reconciles_tags_after_child_delete(self):
+        question_type = self.env['aps.resource.types'].create({
+            'name': 'Question (Past Paper)',
+        })
+        tag = self._make_tag('Deleted child tag')
+        parent = self.env['aps.resources'].create({
+            'name': 'Past Paper Question',
+            'type_id': question_type.id,
+        })
+        child = self.env['aps.resources'].create({
+            'name': 'Question Part',
+            'parent_ids': [(6, 0, [parent.id])],
+            'tag_ids': [(6, 0, [tag.id])],
+        })
+        self.assertIn(tag, parent.tag_ids)
+
+        child.with_context(_aps_resource_delete_wizard=True).unlink()
+
+        self.assertFalse(parent.tag_ids)

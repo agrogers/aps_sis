@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<odoo>
+    <record id="action_aps_exam_builder" model="ir.actions.client">
+        <field name="name">Exam Builder</field>
+        <field name="tag">aps_sis.exam_builder</field>
+        <field name="path">apex-exam-builder</field>
+    </record>
+
+    <record id="view_aps_resources_form_exam_builder" model="ir.ui.view">
+        <field name="name">aps.resources.form.exam.builder</field>
+        <field name="model">aps.resources</field>
+        <field name="inherit_id" ref="aps_sis.view_aps_resources_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//form/header" position="inside">
+                <field name="is_exam_builder_exam" invisible="1"/>
+                <button name="action_open_exam_builder"
+                        string="Exam Builder"
+                        type="object"
+                        groups="aps_sis.group_aps_teacher"
+                        invisible="not is_exam_builder_exam"/>
+            </xpath>
+        </field>
+    </record>
+</odoo>

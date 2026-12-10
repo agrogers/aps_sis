@@ -17,6 +17,7 @@
         <menuitem id="menu_apex_root" name="APEX LMS" sequence="10" web_icon="aps_sis,static/description/icon.png" groups="aps_sis.group_aps_teacher,aps_sis.group_aps_student"/>
 
         <menuitem id="menu_apex_resources" name="Resources" parent="menu_apex_root" action="action_aps_resources" sequence="9" groups="aps_sis.group_aps_teacher"/>
+        <menuitem id="menu_apex_exam_builder" name="Exam Builder" parent="menu_apex_root" action="action_aps_exam_builder" sequence="12" groups="aps_sis.group_aps_teacher"/>
         <menuitem id="menu_apex_ai_learning_assets" name="AI Learning Assets" parent="menu_apex_root" action="action_aps_learning_assets" sequence="11" groups="aps_sis.group_aps_teacher"/>
 
         <menuitem id="menu_apex_submissions" name="Submissions" parent="menu_apex_root" action="action_aps_resource_submissions" sequence="10" groups="aps_sis.group_aps_teacher"/>

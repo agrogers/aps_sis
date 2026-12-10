@@ -1,0 +1,131 @@
+.o_exam_builder {
+    height: 100%;
+    min-height: 0;
+    box-sizing: border-box;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+
+    .o_exam_builder_toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: end;
+        gap: 12px;
+        padding: 16px;
+    }
+
+    .o_exam_builder_filter {
+        flex: 1 1 220px;
+        min-width: 180px;
+        max-width: 400px;
+    }
+
+    .o_exam_builder_panes {
+        display: flex;
+        flex: 1;
+        min-height: 240px;
+        gap: 16px;
+        padding: 0 16px 16px;
+    }
+
+    .o_exam_builder_pane {
+        display: flex;
+        flex-direction: column;
+        flex: 1;
+        min-width: 0;
+        border: 1px solid var(--border-color, #dee2e6);
+        border-radius: 6px;
+    }
+
+    .o_exam_builder_pane_header {
+        padding: 12px;
+        border-bottom: 1px solid var(--border-color, #dee2e6);
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: center;
+        justify-content: space-between;
+    }
+
+    .o_exam_builder_scroll {
+        flex: 1;
+        min-height: 0;
+        overflow: auto;
+    }
+
+    .o_exam_builder_root {
+        border-bottom: 1px solid var(--border-color, #dee2e6);
+    }
+
+    .o_exam_builder_tree_row,
+    .o_exam_builder_candidate {
+        display: flex;
+        gap: 8px;
+        align-items: start;
+        padding: 12px;
+    }
+
+    .o_exam_builder_candidate {
+        border-bottom: 1px solid var(--border-color, #dee2e6);
+        cursor: pointer;
+    }
+
+    .o_exam_builder_selected {
+        background-color: rgba(13, 110, 253, 0.08);
+    }
+
+    .o_exam_builder_resource_body {
+        flex: 1;
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+
+    .o_exam_builder_drag_handle {
+        cursor: grab;
+        touch-action: none;
+        padding: 0 4px;
+    }
+
+    .o_exam_builder_child_marker {
+        width: 22px;
+        flex-shrink: 0;
+    }
+
+    .o_exam_builder_marks {
+        white-space: nowrap;
+        font-size: 0.85rem;
+    }
+
+    .o_exam_builder_description {
+        white-space: pre-wrap;
+        font-size: 0.85rem;
+        color: var(--body-color, #495057);
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 3;
+        overflow: hidden;
+    }
+
+    .o_exam_builder_tag {
+        background: var(--gray-200, #e9ecef);
+        color: var(--body-color, #495057);
+    }
+
+    .o_exam_builder_tag_match {
+        background: #0d6efd;
+        color: #fff;
+        box-shadow: 0 0 0 1px #084298;
+    }
+
+    @media (max-width: 767px) {
+        .o_exam_builder_panes {
+            flex: none;
+            flex-direction: column;
+        }
+
+        .o_exam_builder_pane {
+            flex: none;
+            height: 420px;
+        }
+    }
+}

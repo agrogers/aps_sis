@@ -1,11 +1,14 @@
 import {
     Component,
     onPatched,
+    onWillUnmount,
     onWillUpdateProps,
     useExternalListener,
     useRef,
     useState,
 } from "@odoo/owl";
+
+const SELECTED_OPTION_REORDER_DELAY = 2000;
 
 export class SearchableSelect extends Component {
     static template = "aps_sis.SearchableSelect";
@@ -26,6 +29,7 @@ export class SearchableSelect extends Component {
         isOpen: { type: Boolean, optional: true },
         onOpenChange: { type: Function, optional: true },
         resetKey: { type: Number, optional: true },
+        showSelectedFirst: { type: Boolean, optional: true },
         onSelectionChange: Function,
     };
     static defaultProps = {
@@ -39,16 +43,23 @@ export class SearchableSelect extends Component {
         clearLabel: "Clear selection",
         groupByOptions: [],
         showIconPlaceholder: false,
+        showSelectedFirst: true,
     };
 
     setup() {
-        this.state = useState({ query: "", isOpen: false });
+        this.state = useState({
+            query: "",
+            isOpen: false,
+            promotedValues: this.selectedValues,
+        });
         this.rootRef = useRef("root");
         this.menuRef = useRef("menu");
         this.searchRef = useRef("search");
         this._menuScrollTop = 0;
         this._restoreMenuScroll = false;
         this._focusSearchOnPatch = false;
+        this._promotionTimeout = null;
+        this._selectionPromotionPending = false;
 
         useExternalListener(document, "click", (event) => {
             if (
@@ -66,8 +77,18 @@ export class SearchableSelect extends Component {
                 this.state.query = "";
                 this.state.isOpen = false;
                 this._restoreMenuScroll = false;
+                this._cancelSelectionPromotion();
+                this.state.promotedValues = this._selectedValues(nextProps);
+            } else if (
+                !this._selectionPromotionPending &&
+                nextProps.showSelectedFirst &&
+                (!this.props.showSelectedFirst || !this._sameSelection(nextProps.value, this.props.value))
+            ) {
+                this.state.promotedValues = this._selectedValues(nextProps);
             }
         });
+
+        onWillUnmount(() => this._cancelSelectionPromotion());
 
         onPatched(() => {
             if (!this.dropdownIsOpen) {
@@ -96,6 +117,43 @@ export class SearchableSelect extends Component {
             ? (Array.isArray(this.props.value) ? this.props.value : [])
             : [this.props.value];
         return this.props.options.filter((option) => values.includes(option.value));
+    }
+
+    get selectedValues() {
+        return this._selectedValues(this.props);
+    }
+
+    _selectedValues(props) {
+        return props.multiple
+            ? (Array.isArray(props.value) ? [...props.value] : [])
+            : [];
+    }
+
+    _sameSelection(first, second) {
+        return Array.isArray(first) && Array.isArray(second)
+            ? first.length === second.length && first.every((value) => second.includes(value))
+            : first === second;
+    }
+
+    _cancelSelectionPromotion() {
+        if (this._promotionTimeout !== null) {
+            clearTimeout(this._promotionTimeout);
+            this._promotionTimeout = null;
+        }
+        this._selectionPromotionPending = false;
+    }
+
+    _scheduleSelectionPromotion(values) {
+        if (!this.props.multiple || !this.props.showSelectedFirst) {
+            return;
+        }
+        this._cancelSelectionPromotion();
+        this._selectionPromotionPending = true;
+        this._promotionTimeout = setTimeout(() => {
+            this.state.promotedValues = [...values];
+            this._selectionPromotionPending = false;
+            this._promotionTimeout = null;
+        }, SELECTED_OPTION_REORDER_DELAY);
     }
 
     get selectedSummary() {
@@ -135,12 +193,22 @@ export class SearchableSelect extends Component {
     }
 
     get filteredOptions() {
-        const selected = this.matchingOptions.filter((option) => this.isSelected(option));
-        const unselected = this.matchingOptions.filter((option) => !this.isSelected(option));
+        if (!this.props.showSelectedFirst) {
+            return this.matchingOptions.map((option, index, options) => ({
+                ...option,
+                showGroupHeading: Boolean(option.group) &&
+                    (index === 0 || option.group !== options[index - 1].group),
+            }));
+        }
+        const selected = this.matchingOptions.filter((option) =>
+            this.state.promotedValues.includes(option.value)
+        );
+        const selectedValues = new Set(this.state.promotedValues);
+        const unselected = this.matchingOptions.filter((option) => !selectedValues.has(option.value));
         return [
             ...selected.map((option) => ({ ...option, showGroupHeading: false })),
             ...unselected.map((option, index) => ({
-            ...option,
+                ...option,
                 showGroupHeading: Boolean(option.group) &&
                     (index === 0 || option.group !== unselected[index - 1].group),
             })),
@@ -203,11 +271,11 @@ export class SearchableSelect extends Component {
 
         this.rememberMenuScroll();
         this._restoreMenuScroll = true;
-        this.props.onSelectionChange(
-            allSelected
-                ? values.filter((value) => !groupValueSet.has(value))
-                : [...new Set([...values, ...groupValues])]
-        );
+        const nextValues = allSelected
+            ? values.filter((value) => !groupValueSet.has(value))
+            : [...new Set([...values, ...groupValues])];
+        this.props.onSelectionChange(nextValues);
+        this._scheduleSelectionPromotion(nextValues);
     }
 
     isSelected(option) {
@@ -260,11 +328,11 @@ export class SearchableSelect extends Component {
         if (this.props.multiple) {
             const values = Array.isArray(this.props.value) ? [...this.props.value] : [];
             const selected = values.includes(option.value);
-            this.props.onSelectionChange(
-                selected
-                    ? values.filter((value) => value !== option.value)
-                    : [...values, option.value]
-            );
+            const nextValues = selected
+                ? values.filter((value) => value !== option.value)
+                : [...values, option.value];
+            this.props.onSelectionChange(nextValues);
+            this._scheduleSelectionPromotion(nextValues);
         } else {
             this.props.onSelectionChange(option.value);
         }
@@ -281,13 +349,17 @@ export class SearchableSelect extends Component {
         const selected = values.includes(option.value);
         this.rememberMenuScroll();
         this._restoreMenuScroll = true;
-        this.props.onSelectionChange(
-            selected ? values.filter((value) => value !== option.value) : [...values, option.value]
-        );
+        const nextValues = selected
+            ? values.filter((value) => value !== option.value)
+            : [...values, option.value];
+        this.props.onSelectionChange(nextValues);
+        this._scheduleSelectionPromotion(nextValues);
     }
 
     clearSelection() {
-        this.props.onSelectionChange(this.props.multiple ? [] : false);
+        const values = this.props.multiple ? [] : false;
+        this.props.onSelectionChange(values);
+        this._scheduleSelectionPromotion(values);
         if (!this.props.multiple) {
             this.closeDropdown();
         }

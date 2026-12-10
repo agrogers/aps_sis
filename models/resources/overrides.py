@@ -4,6 +4,9 @@ from odoo import _, models, fields, api
 from odoo.exceptions import UserError, ValidationError
 
 
+_PAST_PAPER_QUESTION_TYPE = 'Question (Past Paper)'
+
+
 class APSResource(models.Model):
     _inherit = 'aps.resources'
 
@@ -22,7 +25,11 @@ class APSResource(models.Model):
     def unlink(self):
         if not self.env.context.get('_aps_resource_delete_wizard'):
             raise UserError(_('Use "Delete Resource" to review related tasks and submissions before deleting this resource.'))
-        return super().unlink()
+        parents = self.mapped('parent_ids')
+        result = super().unlink()
+        if not self.env.context.get('_skip_past_paper_tag_sync'):
+            parents._sync_past_paper_question_parent_tags()
+        return result
 
     def action_generate_share_token(self):
         """(Re)generate the share token, invalidating any previously shared links."""
@@ -77,6 +84,21 @@ class APSResource(models.Model):
                 if rec.primary_parent_id:
                     rec.sudo().update({'primary_parent_id': False})
 
+    def _sync_past_paper_question_parent_tags(self):
+        if self.env.context.get('_skip_past_paper_tag_sync'):
+            return
+
+        parents = self.exists().filtered(
+            lambda resource: (resource.type_id.name or '').strip().casefold()
+            == _PAST_PAPER_QUESTION_TYPE.casefold()
+        )
+        for parent in parents:
+            child_tag_ids = set(parent.child_ids.mapped('tag_ids').ids)
+            if child_tag_ids != set(parent.tag_ids.ids):
+                parent.with_context(_skip_past_paper_tag_sync=True).write({
+                    'tag_ids': [(6, 0, sorted(child_tag_ids))],
+                })
+
     # ── ORM overrides ─────────────────────────────────────────────────────────
 
     @api.model
@@ -118,6 +140,10 @@ class APSResource(models.Model):
         # can detect newly-added parents after the write completes.
         parent_fields_changing = 'parent_ids' in vals or 'supporting_parent_ids' in vals
         skip_sync = self.env.context.get('_skip_parent_subjects_sync')
+        tag_sync_old_parents = (
+            self.mapped('parent_ids')
+            if 'parent_ids' in vals else self.env['aps.resources']
+        )
 
         if parent_fields_changing and not skip_sync:
             old_parents = {
@@ -199,6 +225,16 @@ class APSResource(models.Model):
                 if sync_vals:
                     rec.with_context(_skip_parent_subjects_sync=True).write(sync_vals)
 
+        if not self.env.context.get('_skip_past_paper_tag_sync'):
+            tag_sync_resources = self.env['aps.resources']
+            if 'tag_ids' in vals or 'parent_ids' in vals:
+                tag_sync_resources |= tag_sync_old_parents | self.mapped('parent_ids')
+            if 'child_ids' in vals:
+                tag_sync_resources |= self
+            elif 'type_id' in vals:
+                tag_sync_resources |= self.filtered('child_ids')
+            tag_sync_resources._sync_past_paper_question_parent_tags()
+
         return result
 
     def copy(self, default=None):
@@ -265,6 +301,9 @@ class APSResource(models.Model):
         records._sync_notes_from_parent()
         records._sync_questions_from_parent()
         records._sync_answers_from_parent()
+        if not self.env.context.get('_skip_past_paper_tag_sync'):
+            parents = records.mapped('parent_ids') | records.filtered('child_ids')
+            parents._sync_past_paper_question_parent_tags()
         return records
 
     # ── Utilities ─────────────────────────────────────────────────────────────

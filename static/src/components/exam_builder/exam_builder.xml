@@ -1,0 +1,213 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates xml:space="preserve">
+    <t t-name="aps_sis.ExamBuilder">
+        <div class="o_exam_builder">
+            <div class="o_exam_builder_toolbar">
+                <div class="o_exam_builder_filter">
+                    <label class="fw-bold">Exam</label>
+                    <SearchableSelect options="state.options.exams"
+                                      value="state.examId"
+                                      placeholder="'Select an existing Exam'"
+                                      ariaLabel="'Exam resource'"
+                                      disabled="state.busy"
+                                      clearable="true"
+                                      onSelectionChange="onExamChange"/>
+                </div>
+                <div class="o_exam_builder_filter">
+                    <label class="fw-bold">Resource Tags</label>
+                    <SearchableSelect options="state.options.tags"
+                                      value="state.tagIds"
+                                      multiple="true"
+                                      clearable="true"
+                                      disabled="state.busy"
+                                      placeholder="'All tags'"
+                                      ariaLabel="'Resource tag filter'"
+                                      onSelectionChange="onTagsChange"/>
+                </div>
+                <div class="o_exam_builder_filter">
+                    <label class="fw-bold">Resource Types</label>
+                    <SearchableSelect options="state.options.types"
+                                      value="state.typeIds"
+                                      multiple="true"
+                                      clearable="true"
+                                      disabled="state.busy"
+                                      showSelectedFirst="false"
+                                      placeholder="'All types'"
+                                      ariaLabel="'Resource type filter'"
+                                      onSelectionChange="onTypesChange"/>
+                </div>
+                <div class="o_exam_builder_filter">
+                    <label class="fw-bold">Subjects</label>
+                    <SearchableSelect options="state.options.subjects"
+                                      value="state.subjectIds"
+                                      multiple="true"
+                                      clearable="true"
+                                      disabled="state.busy"
+                                      placeholder="'All subjects'"
+                                      ariaLabel="'Subject filter'"
+                                      onSelectionChange="onSubjectsChange"/>
+                </div>
+                <div class="o_exam_builder_filter">
+                    <label class="fw-bold">Linked Resources</label>
+                    <SearchableSelect options="childFilterOptions"
+                                      value="state.childFilter"
+                                      disabled="state.busy"
+                                      ariaLabel="'Linked resources filter'"
+                                      onSelectionChange="onChildFilterChange"/>
+                </div>
+                <button class="btn btn-secondary" t-on-click="refresh" t-att-disabled="disabled">
+                    <i class="fa fa-refresh me-1"></i>Refresh
+                </button>
+                <button class="btn btn-primary" t-on-click="printExam" t-att-disabled="!canMutate">
+                    <i class="fa fa-print me-1"></i>Print Exam
+                </button>
+            </div>
+            <div class="d-flex flex-wrap gap-1 px-3" t-if="selectedTags.length">
+                <span class="small text-muted me-1">Selected filter tags:</span>
+                <span t-foreach="selectedTags" t-as="tag" t-key="tag.value"
+                      class="badge o_exam_builder_tag_match" t-out="tag.label"></span>
+            </div>
+            <div class="px-3 py-2 small text-muted">
+                Changes save immediately. Drag only first-level items on the left.
+                Ordering uses resource sequence and can affect other trees using these resources.
+            </div>
+            <div t-if="state.error" class="alert alert-danger mx-3" role="alert">
+                Unable to load or save the exam. Refresh before making further changes.
+            </div>
+            <div t-if="state.loading || state.busy" class="px-3 py-1" role="status">
+                <i class="fa fa-spinner fa-spin me-1"></i>Loading / saving...
+            </div>
+            <div t-if="!state.examId" class="p-4 text-muted">Select an existing Exam to begin.</div>
+            <div class="o_exam_builder_panes" t-if="state.data">
+                <section class="o_exam_builder_pane">
+                    <div class="o_exam_builder_pane_header">
+                        <h4 class="mb-0">Exam Resources (<t t-out="state.data.root_ids.length"/>)</h4>
+                        <span class="fw-bold" aria-label="Total Out Of">
+                            Total Out Of: <t t-out="totalOutOf"/> marks
+                        </span>
+                        <a draggable="false" t-att-href="resourceUrl(state.data.exam.id)"
+                           t-on-click="(event) => this.openResource(state.data.exam, event)"
+                           t-out="state.data.exam.display_name"></a>
+                    </div>
+                    <div class="o_exam_builder_scroll" t-ref="leftRoots"
+                         tabindex="0" aria-label="Exam resources">
+                        <div t-if="!roots.length" class="p-3 text-muted">No linked resources. Add resources from the right.</div>
+                        <div t-foreach="roots" t-as="root" t-key="root.key"
+                             class="o_exam_builder_root" t-att-data-root-id="root.id">
+                            <div t-foreach="root.rows" t-as="node" t-key="node.key"
+                                 class="o_exam_builder_tree_row"
+                                 t-att-style="'padding-left: ' + (12 + node.depth * 24) + 'px'">
+                                <button t-if="node.depth === 0"
+                                        class="btn btn-sm o_exam_builder_drag_handle"
+                                        title="Drag to reorder this first-level resource"
+                                        aria-label="Drag to reorder this first-level resource"
+                                        t-att-disabled="!canMutate">
+                                    <i class="fa fa-bars"></i>
+                                </button>
+                                <span t-else="" class="o_exam_builder_child_marker text-muted" title="Child resource">
+                                    <i class="fa fa-level-up fa-rotate-90"></i>
+                                </span>
+                                <div class="o_exam_builder_resource_body">
+                                    <a draggable="false" t-att-href="resourceUrl(node.id)"
+                                       t-on-click="(event) => this.openResource(node, event)"
+                                       t-out="node.display_name"></a>
+                                    <span t-if="node.duplicate" class="badge bg-warning text-dark ms-2"
+                                          title="This resource appears more than once in this exam">Duplicate</span>
+                                    <div class="d-flex flex-wrap gap-1 mt-1">
+                                        <t t-call="aps_sis.ExamBuilderTags">
+                                            <t t-set="resource" t-value="node"/>
+                                        </t>
+                                    </div>
+                                </div>
+                                <span class="o_exam_builder_marks"><t t-out="node.marks"/> marks</span>
+                                <button class="btn btn-sm btn-outline-danger"
+                                        title="Remove resource" aria-label="Remove resource"
+                                        t-att-disabled="!canMutate"
+                                        t-on-click="() => this.removeNode(node, root)">
+                                    <i class="fa fa-times"></i>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+                <section class="o_exam_builder_pane">
+                    <div class="o_exam_builder_pane_header">
+                        <h4 class="mb-0">Available Resources (<t t-out="state.data.candidate_count"/>)</h4>
+                        <button class="btn btn-sm btn-primary" t-on-click="addSelected"
+                                t-att-disabled="!canMutate || !state.selectedIds.length">
+                            Add Selected (<t t-out="state.selectedIds.length"/>)
+                        </button>
+                    </div>
+                    <div class="o_exam_builder_scroll" tabindex="0" aria-label="Available resources">
+                        <div t-if="!state.data.candidates.length" class="p-3 text-muted">No available resources match these filters.</div>
+                        <label t-foreach="state.data.candidates" t-as="resource" t-key="resource.id"
+                               class="o_exam_builder_candidate"
+                               t-att-class="{'o_exam_builder_selected': state.selectedIds.includes(resource.id)}">
+                            <input type="checkbox" class="form-check-input"
+                                   t-att-checked="state.selectedIds.includes(resource.id)"
+                                   t-att-disabled="!canMutate"
+                                   t-att-aria-label="'Select ' + resource.display_name"
+                                   t-on-change="() => this.toggleCandidate(resource.id)"></input>
+                            <div class="o_exam_builder_resource_body">
+                                <a draggable="false" t-att-href="resourceUrl(resource.id)"
+                                   t-on-click="(event) => this.openResource(resource, event)"
+                                   t-out="resource.display_name"></a>
+                                <div class="d-flex flex-wrap gap-1 mt-1">
+                                    <t t-call="aps_sis.ExamBuilderTags"/>
+                                </div>
+                                <p t-if="resource.description" class="o_exam_builder_description mb-0 mt-1"
+                                   t-out="resource.description"></p>
+                            </div>
+                            <span class="o_exam_builder_marks"><t t-out="resource.marks"/> marks</span>
+                        </label>
+                    </div>
+                    <div class="d-flex align-items-center justify-content-between p-2 border-top">
+                        <button class="btn btn-sm btn-secondary" t-on-click="previousPage"
+                                t-att-disabled="disabled || state.offset === 0">Previous</button>
+                        <span class="small">
+                            <t t-out="state.offset + (state.data.candidates.length ? 1 : 0)"/> -
+                            <t t-out="state.offset + state.data.candidates.length"/>
+                            of <t t-out="state.data.candidate_count"/>
+                        </span>
+                        <button class="btn btn-sm btn-secondary" t-on-click="nextPage"
+                                t-att-disabled="disabled || state.offset + 50 >= state.data.candidate_count">Next</button>
+                    </div>
+                </section>
+            </div>
+        </div>
+    </t>
+
+    <t t-name="aps_sis.ExamBuilderTags">
+        <span t-foreach="resource.tags" t-as="tag" t-key="tag.id"
+              class="badge o_exam_builder_tag"
+              t-att-class="{'o_exam_builder_tag_match': state.tagIds.includes(tag.id)}"
+              t-out="tag.name"></span>
+    </t>
+
+    <t t-name="aps_sis.ExamBuilderRemovalDialog">
+        <Dialog title="'Remove child resource'" size="'md'">
+            <p>
+                <strong t-out="props.node.display_name"/> is a child of
+                <strong t-out="props.root.display_name"/>.
+            </p>
+            <p>
+                Removing the whole tree unlinks its first-level parent from this exam.
+                Removing just this child also removes that parent, then adds the remaining
+                branches individually to the exam. Ancestors on the path to this child
+                are expanded and removed as containers; unrelated branches keep their children.
+            </p>
+            <p>No source resources are deleted and their original child links remain unchanged.</p>
+            <p t-if="props.remainsElsewhere" class="alert alert-warning">
+                This resource also appears in another first-level tree. These options affect
+                only this tree; the resource will remain included through the other tree.
+            </p>
+            <t t-set-slot="footer">
+                <button class="btn btn-secondary" t-on-click="props.close" t-att-disabled="state.busy">Cancel</button>
+                <button class="btn btn-danger" t-on-click="() => this.confirm('tree')"
+                        t-att-disabled="state.busy">Remove Whole Tree</button>
+                <button class="btn btn-primary" t-on-click="() => this.confirm('child')"
+                        t-att-disabled="state.busy">Remove Just This Child</button>
+            </t>
+        </Dialog>
+    </t>
+</templates>

@@ -1,6 +1,6 @@
 {
 	'name': 'APEX - Academic Progress and Excellence',
-	'version': '18.0.1.0.82',
+	'version': '18.0.1.0.83',
 	'icon': '/aps_sis/static/description/icon.png',
 	'category': 'Tools',
 	'summary': 'Allow the assigning and tracking of academic tasks such as homework, exams etc.',
@@ -26,6 +26,7 @@
 		'views/resources/aps_resource_custom_name_views.xml',		
         'views/portal_templates.xml',
 		'views/resources/aps_resources_views.xml',
+		'views/resources/aps_exam_builder_views.xml',
 		'views/resources/aps_resource_hierarchy_views.xml',
 		'views/resources/aps_resource_types_views.xml',
 		'views/resources/aps_resource_tags_views.xml',
@@ -196,6 +197,7 @@
 			'aps_sis/static/tests/course_explorer.test.js',
 			'aps_sis/static/tests/teacher_dashboard.test.js',
 			'aps_sis/static/tests/resource_hierarchy_table.test.js',
+			'aps_sis/static/tests/exam_builder.test.js',
 		],
 	},
 	'installable': True,

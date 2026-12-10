@@ -375,6 +375,7 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
 
     def _find_exam_question_section(
         self, importer, printed_page_number, question_identifier, identifier_rules,
+        answer_y_fraction=None,
     ):
         normalized_page = self._normalise_exam_page_number(printed_page_number)
         pages = importer.page_ids.filtered(
@@ -392,6 +393,7 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
             importer.question_attachment_id.name or '',
         )).casefold()
         candidates = self.env['aps.exam.paper.section']
+        candidate_y_fractions = {}
         for section in importer.section_ids.filtered('resource_id'):
             regions = [
                 region for region in (section.question_regions or [])
@@ -407,6 +409,17 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
                 filename,
             ):
                 candidates |= section
+                candidate_y_fractions[section.id] = self._exam_question_region_y_fraction(
+                    regions, page,
+                )
+
+        if len(candidates) > 1 and answer_y_fraction is not None:
+            candidates = candidates.filtered(
+                lambda section: (
+                    candidate_y_fractions.get(section.id) is None
+                    or candidate_y_fractions[section.id] <= answer_y_fraction
+                )
+            )
 
         if not candidates:
             return candidates, 'question_not_found', page
@@ -422,6 +435,46 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
             and str(region.get('page_number') or '') == str(page.page_number)
             and region.get('source_key') in (None, section.source_key)
         ]
+
+    @staticmethod
+    def _exam_question_region_y_fraction(regions, page):
+        if not page.height:
+            return None
+        y_values = []
+        for region in regions:
+            y1 = region.get('y1')
+            if isinstance(y1, bool):
+                continue
+            try:
+                y1 = float(y1)
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(y1) and 0 <= y1 < page.height:
+                y_values.append(y1)
+        return min(y_values) / page.height if y_values else None
+
+    @staticmethod
+    def _exam_answer_y_fraction(detection, image):
+        bbox = detection.get('bbox') if isinstance(detection, dict) else None
+        if not isinstance(bbox, dict):
+            return None
+        y1 = bbox.get('y1')
+        image_height = image.get('height')
+        if isinstance(y1, bool):
+            return None
+        try:
+            y1 = float(y1)
+            image_height = float(image_height)
+        except (TypeError, ValueError):
+            return None
+        if (
+            not math.isfinite(y1)
+            or not math.isfinite(image_height)
+            or image_height <= 0
+            or not 0 <= y1 < image_height
+        ):
+            return None
+        return y1 / image_height
 
     def _find_exam_continuation_section(self, importer, printed_page_number):
         empty = self.env['aps.exam.paper.section']
@@ -686,7 +739,11 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
 
         if has_identifier:
             sections, mapping_error, page = self._find_exam_question_section(
-                importer, page_number, question_identifier.strip(), identifier_rules,
+                importer,
+                page_number,
+                question_identifier.strip(),
+                identifier_rules,
+                self._exam_answer_y_fraction(detection, image),
             )
             result['mapping_method'] = 'page_identifier'
             root_number = self._exam_root_number(question_identifier)

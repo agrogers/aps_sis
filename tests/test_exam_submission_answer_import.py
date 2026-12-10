@@ -176,6 +176,58 @@ class TestExamSubmissionAnswerImport(TransactionCase):
             'status_message': 'Running...',
         })
 
+    def _create_repeated_i_sections(self, importer, section):
+        page = importer.page_ids.filtered(
+            lambda record: record.document_type == 'question',
+        )[0]
+        page.height = 160
+        section.write({
+            'source_key': '1/e/i',
+            'display_label': 'Q1e.i',
+            'root_key': 'Q1',
+            'hierarchy_level': 3,
+            'question_regions': [{
+                'page_number': page.page_number,
+                'detection_label': '(i)',
+                'source_key': '1/e/i',
+                'y1': 50,
+            }],
+        })
+        later_resource = self.env['aps.resources'].create({
+            'name': 'Q1f.i',
+            'parent_ids': [(4, self.parent_resource.id)],
+            'primary_parent_id': self.parent_resource.id,
+        })
+        later_section = self.env['aps.exam.paper.section'].create({
+            'import_id': importer.id,
+            'sequence': 2,
+            'source_key': '1/f/i',
+            'display_label': 'Q1f.i',
+            'root_key': 'Q1',
+            'hierarchy_level': 3,
+            'resource_id': later_resource.id,
+            'question_regions': [{
+                'page_number': page.page_number,
+                'detection_label': '(i)',
+                'source_key': '1/f/i',
+                'y1': 120,
+            }],
+        })
+        return page, later_section
+
+    def _resolve_answer_detection(self, importer, detection):
+        identifier_rules = self.env['aps.exam.paper.question.identifier'].search(
+            [('active', '=', True)],
+            order='sequence, id',
+        )
+        return self.source_submission._resolve_exam_answer_detection(
+            importer,
+            {'width': 100, 'height': 80},
+            1,
+            detection,
+            identifier_rules,
+        )
+
     def _create_resource_id_run(self):
         return self.env['aps.ai.run'].sudo().create({
             'submission_id': self.source_submission.id,
@@ -327,6 +379,47 @@ class TestExamSubmissionAnswerImport(TransactionCase):
             ('res_id', '=', target.id),
             ('description', 'like', 'aps_exam_submission_answer_import_resource:%'),
         ], order='id')
+
+    def test_repeated_local_identifier_excludes_question_below_answer(self):
+        importer, section, _target = self._create_import()
+        _page, later_section = self._create_repeated_i_sections(importer, section)
+
+        result, matched_section = self._resolve_answer_detection(importer, {
+            'printed_page_number': '5',
+            'question_identifier': '(i)',
+            'bbox': {'x1': 10, 'y1': 50, 'x2': 50, 'y2': 70},
+        })
+
+        self.assertEqual(result['status'], 'pending')
+        self.assertEqual(matched_section, section)
+        self.assertNotEqual(matched_section, later_section)
+
+    def test_repeated_local_identifier_uses_visible_parent_context_first(self):
+        importer, section, _target = self._create_import()
+        _page, later_section = self._create_repeated_i_sections(importer, section)
+
+        result, matched_section = self._resolve_answer_detection(importer, {
+            'printed_page_number': '5',
+            'question_identifier': '(f)(i)',
+            'bbox': {'x1': 10, 'y1': 10, 'x2': 50, 'y2': 30},
+        })
+
+        self.assertEqual(result['status'], 'pending')
+        self.assertEqual(matched_section, later_section)
+
+    def test_repeated_local_identifier_stays_ambiguous_when_y1_cannot_resolve_it(self):
+        importer, section, _target = self._create_import()
+        _page, later_section = self._create_repeated_i_sections(importer, section)
+
+        result, matched_section = self._resolve_answer_detection(importer, {
+            'printed_page_number': '5',
+            'question_identifier': '(i)',
+            'bbox': {'x1': 10, 'y1': 70, 'x2': 50, 'y2': 79},
+        })
+
+        self.assertEqual(result['status'], 'ambiguous_question')
+        self.assertFalse(matched_section)
+        self.assertNotEqual(section, later_section)
 
     def test_answer_and_unlabelled_continuation_append_separate_crops(self):
         from PIL import Image
