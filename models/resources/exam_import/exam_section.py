@@ -13,6 +13,8 @@ class APSExamPaperSection(models.Model):
     _rec_name = 'display_name'
     _order = 'sequence, id'
 
+    _NEW_PAGE_EXCLUSION_GAP = 15
+
     display_name = fields.Char(compute='_compute_display_name', store=True)
 
     import_id = fields.Many2one('aps.exam.paper.import', required=True, ondelete='cascade', index=True)
@@ -288,7 +290,10 @@ class APSExamPaperSection(models.Model):
             and zone['y1'] > region['y1']
         ]
         if exclusion_starts:
-            region['y2'] = min(region['y2'], min(exclusion_starts))
+            region['y2'] = max(
+                region['y1'] + 1,
+                min(region['y2'], min(exclusion_starts) - self._NEW_PAGE_EXCLUSION_GAP),
+            )
         return region
 
     def _editor_regions(self, document_type, pages):

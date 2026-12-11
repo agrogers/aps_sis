@@ -17,17 +17,18 @@ export class AIDashboard extends Component {
         this.orm = useService("orm");
         this.action = useService("action");
         this.modelChartRef = useRef("modelChart");
-        this.providerChartRef = useRef("providerChart");
+        this.modelCostChartRef = useRef("modelCostChart");
         this.dailyChartRef = useRef("dailyChart");
         this._modelChart = null;
-        this._providerChart = null;
+        this._modelCostChart = null;
         this._dailyChart = null;
         this.state = useState({
             loading: true,
-            days: 30,
+            period: "30",
+            dateDomain: [],
             summary: {},
             modelUsage: { labels: [], counts: [], costs: [] },
-            providerCost: { labels: [], costs: [] },
+            modelCost: { labels: [], costs: [] },
             dailyTrend: { labels: [], counts: [], costs: [] },
             modelStats: [],
         });
@@ -43,10 +44,11 @@ export class AIDashboard extends Component {
 
     async fetchData() {
         this.state.loading = true;
-        const data = await this.orm.call("aps.ai.call.log", "get_dashboard_data", [parseInt(this.state.days, 10)], {});
+        const data = await this.orm.call("aps.ai.call.log", "get_dashboard_data", [this.state.period], {});
+        this.state.dateDomain = data.date_domain || [];
         this.state.summary = data.summary || {};
         this.state.modelUsage = data.model_usage || { labels: [], counts: [], costs: [] };
-        this.state.providerCost = data.provider_cost || { labels: [], costs: [] };
+        this.state.modelCost = data.model_cost || { labels: [], costs: [] };
         this.state.dailyTrend = data.daily_trend || { labels: [], counts: [], costs: [] };
         this.state.modelStats = data.model_stats || [];
         this.state.loading = false;
@@ -58,9 +60,9 @@ export class AIDashboard extends Component {
             this._modelChart.destroy();
             this._modelChart = null;
         }
-        if (this._providerChart) {
-            this._providerChart.destroy();
-            this._providerChart = null;
+        if (this._modelCostChart) {
+            this._modelCostChart.destroy();
+            this._modelCostChart = null;
         }
         if (this._dailyChart) {
             this._dailyChart.destroy();
@@ -73,7 +75,7 @@ export class AIDashboard extends Component {
             return;
         }
         this.renderModelChart();
-        this.renderProviderChart();
+        this.renderModelCostChart();
         this.renderDailyChart();
     }
 
@@ -110,36 +112,60 @@ export class AIDashboard extends Component {
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
-                plugins: { legend: { position: "bottom" } },
+                plugins: {
+                    legend: { position: "bottom" },
+                    tooltip: {
+                        callbacks: {
+                            label: (context) => `${context.dataset.label}: ${this.formatNumber(context.parsed.y, 2)}`,
+                        },
+                    },
+                },
                 scales: {
-                    y: { beginAtZero: true, title: { display: true, text: "Queries" } },
-                    y1: { beginAtZero: true, position: "right", grid: { drawOnChartArea: false }, title: { display: true, text: "Cost" } },
+                    y: {
+                        beginAtZero: true,
+                        title: { display: true, text: "Queries" },
+                        ticks: { callback: (value) => this.formatNumber(value) },
+                    },
+                    y1: {
+                        beginAtZero: true,
+                        position: "right",
+                        grid: { drawOnChartArea: false },
+                        title: { display: true, text: "Cost" },
+                        ticks: { callback: (value) => this.formatNumber(value, 2) },
+                    },
                 },
             },
         });
     }
 
-    renderProviderChart() {
-        const element = this.providerChartRef.el;
-        if (!element || this._providerChart || !this.state.providerCost.labels.length) {
+    renderModelCostChart() {
+        const element = this.modelCostChartRef.el;
+        if (!element || this._modelCostChart || !this.state.modelCost.labels.length) {
             return;
         }
         const palette = ["#0f766e", "#2563eb", "#ea580c", "#7c3aed", "#0891b2", "#65a30d", "#dc2626", "#d97706"];
-        this._providerChart = new Chart(element, {
+        this._modelCostChart = new Chart(element, {
             type: "doughnut",
             data: {
-                labels: this.state.providerCost.labels,
+                labels: this.state.modelCost.labels,
                 datasets: [{
-                    data: this.state.providerCost.costs,
-                    backgroundColor: this.state.providerCost.labels.map((_, index) => palette[index % palette.length] + "B3"),
-                    borderColor: this.state.providerCost.labels.map((_, index) => palette[index % palette.length]),
+                    data: this.state.modelCost.costs,
+                    backgroundColor: this.state.modelCost.labels.map((_, index) => palette[index % palette.length] + "B3"),
+                    borderColor: this.state.modelCost.labels.map((_, index) => palette[index % palette.length]),
                     borderWidth: 2,
                 }],
             },
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
-                plugins: { legend: { position: "bottom" } },
+                plugins: {
+                    legend: { position: "bottom" },
+                    tooltip: {
+                        callbacks: {
+                            label: (context) => `${context.label}: ${this.formatNumber(context.parsed, 2)}`,
+                        },
+                    },
+                },
             },
         });
     }
@@ -176,52 +202,64 @@ export class AIDashboard extends Component {
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
-                plugins: { legend: { position: "bottom" } },
+                plugins: {
+                    legend: { position: "bottom" },
+                    tooltip: {
+                        callbacks: {
+                            label: (context) => `${context.dataset.label}: ${this.formatNumber(context.parsed.y, 2)}`,
+                        },
+                    },
+                },
                 scales: {
-                    y: { beginAtZero: true, title: { display: true, text: "Queries" } },
-                    y1: { beginAtZero: true, position: "right", grid: { drawOnChartArea: false }, title: { display: true, text: "Cost" } },
+                    y: {
+                        beginAtZero: true,
+                        title: { display: true, text: "Queries" },
+                        ticks: { callback: (value) => this.formatNumber(value) },
+                    },
+                    y1: {
+                        beginAtZero: true,
+                        position: "right",
+                        grid: { drawOnChartArea: false },
+                        title: { display: true, text: "Cost" },
+                        ticks: { callback: (value) => this.formatNumber(value, 2) },
+                    },
                 },
             },
         });
     }
 
-    async onChangeDays(event) {
-        this.state.days = parseInt(event.target.value, 10);
+    async onChangePeriod(event) {
+        this.state.period = event.target.value;
         await this.fetchData();
     }
 
     openLogs() {
-        const domain = this.state.days > 0
-            ? [["create_date", ">=", this.getCutoffDateString(this.state.days)]]
-            : [];
         this.action.doAction({
             type: "ir.actions.act_window",
             name: "AI Call Logs",
             res_model: "aps.ai.call.log",
             views: [[false, "graph"], [false, "pivot"], [false, "list"], [false, "form"]],
-            domain,
+            domain: this.state.dateDomain,
         });
     }
 
-    getCutoffDateString(days) {
-        const date = new Date();
-        date.setDate(date.getDate() - days);
-        return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")} 00:00:00`;
+    formatNumber(value, maximumFractionDigits = 0, minimumFractionDigits = 0) {
+        return new Intl.NumberFormat("en-US", {
+            minimumFractionDigits,
+            maximumFractionDigits,
+        }).format(Number(value || 0));
     }
 
-    formatCost(value) {
-        return Number(value || 0).toFixed(6);
+    formatCost(value, maximumFractionDigits = 2, minimumFractionDigits = 0) {
+        return this.formatNumber(value, maximumFractionDigits, minimumFractionDigits);
     }
 
-    formatDuration(value) {
+    formatDuration(value, maximumFractionDigits = 2, minimumFractionDigits = 0) {
         const milliseconds = Number(value || 0);
-        if (!milliseconds) {
-            return "0 ms";
-        }
         if (milliseconds < 1000) {
-            return `${milliseconds.toFixed(0)} ms`;
+            return `${this.formatNumber(milliseconds, maximumFractionDigits, minimumFractionDigits)} ms`;
         }
-        return `${(milliseconds / 1000).toFixed(2)} s`;
+        return `${this.formatNumber(milliseconds / 1000, maximumFractionDigits, minimumFractionDigits)} s`;
     }
 }
 

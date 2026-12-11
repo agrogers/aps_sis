@@ -760,8 +760,25 @@ class TestExamPaperImport(TransactionCase):
 
         data = section.get_region_editor_data()
 
-        self.assertEqual(data['pages']['question'][0]['default_region']['y2'], 600)
+        self.assertEqual(data['pages']['question'][0]['default_region']['y2'], 585)
         self.assertEqual(data['regions']['question'][0]['default_region']['y2'], 1400)
+
+    def test_new_page_default_stays_valid_when_exclusion_zone_is_near_top(self):
+        job = self.env['aps.exam.paper.import'].create({
+            'name': 'Nearby region picker exclusion paper', 'resource_id': self.resource.id,
+            'question_attachment_id': self._attachment('nearby-picker-zone-que.pdf').id,
+            'mark_scheme_attachment_id': self._attachment('nearby-picker-zone-rms.pdf').id,
+        })
+        section = self.env['aps.exam.paper.section'].new({'import_id': job.id})
+        page = self.env['aps.exam.paper.page'].new({
+            'width': 1000, 'height': 1500,
+            'exclusion_regions': [{'y1': 90}],
+        })
+
+        region = section._default_new_page_region(page)
+
+        self.assertEqual(region['y2'], region['y1'] + 1)
+        self.assertLess(region['y2'], 90)
 
     def test_individual_page_analysis_returns_progress_dialog_action(self):
         job = self.env['aps.exam.paper.import'].create({
@@ -1043,6 +1060,9 @@ class TestExamPaperImport(TransactionCase):
         self.assertIn('Include question identifiers printed inside tables', prompt)
         self.assertIn('unused space below the bottommost question content', prompt)
         self.assertIn('answer lines, boxes, diagrams, marks', prompt)
+        self.assertIn('returned as its own exclusion zone', prompt)
+        self.assertIn('Tightly bound only that complete total text', prompt)
+        self.assertIn('separate from the full-width bottom-of-page exclusion zone', prompt)
 
         self.assertNotIn('exclude headers, footers', prompt)
 
@@ -1091,6 +1111,34 @@ class TestExamPaperImport(TransactionCase):
         self.assertEqual(question.notes, 'Custom question notes')
         self.assertFalse(answer.enabled)
         self.assertEqual(refinement.prompt, 'Custom refinement prompt')
+
+    def test_question_total_exclusion_prompt_upgrade_preserves_other_prompt_fields(self):
+        question = self.env.ref('aps_sis.prompt_exam_import_question_analyse')
+        answer = self.env.ref('aps_sis.prompt_exam_import_answer_analyse')
+        question.write({
+            'prompt': 'Custom question prompt',
+            'notes': 'Custom question notes',
+            'enabled': False,
+            'sequence': 42,
+        })
+        answer.prompt = 'Custom answer prompt'
+        module_dir = Path(__file__).resolve().parents[1]
+        migration_path = module_dir / 'migrations' / '18.0.1.0.85' / 'post-migration.py'
+        spec = importlib.util.spec_from_file_location('aps_sis_total_exclusion_prompt_migration', migration_path)
+        migration = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(migration)
+
+        migration.migrate(self.env.cr, '18.0.1.0.84')
+
+        xml = ElementTree.parse(module_dir / 'data' / 'exam_import_vision_prompts.xml')
+        expected = xml.find(
+            "./data/record[@id='prompt_exam_import_question_analyse']/field[@name='prompt']"
+        ).text
+        self.assertEqual(question.prompt, expected)
+        self.assertEqual(question.notes, 'Custom question notes')
+        self.assertFalse(question.enabled)
+        self.assertEqual(question.sequence, 42)
+        self.assertEqual(answer.prompt, 'Custom answer prompt')
 
     def test_vision_prompt_requires_enabled_non_empty_named_record(self):
         importer = self.env['aps.exam.paper.import']

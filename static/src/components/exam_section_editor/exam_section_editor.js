@@ -470,8 +470,8 @@ export class ExamSectionRegionEditor extends Component {
             const zones = this.state.exclusionRegions.map((zone) => (
                 zone.id === dragging.zoneId ? edited : zone
             ));
-            this.state.zoneDraft = null;
             await this._saveExclusionZones(zones);
+            this.state.zoneDraft = null;
             return;
         }
         if (dragging?.kind === "new-zone") {
