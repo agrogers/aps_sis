@@ -9,7 +9,74 @@ from lxml import html
 from odoo import fields
 from odoo.exceptions import AccessError
 from odoo.tests import Form, TransactionCase
+from odoo.tests.common import new_test_user
 from odoo.addons.aps_sis.models.submissions.model import sentinel_zero
+
+
+class TestSubmissionAnswerQuestionPreference(TransactionCase):
+
+    def test_preference_is_persistent_and_isolated_per_user(self):
+        first_user = new_test_user(
+            self.env,
+            login='submission_question_preference_first',
+            groups='base.group_user,aps_sis.group_aps_student',
+        )
+        second_user = new_test_user(
+            self.env,
+            login='submission_question_preference_second',
+            groups='base.group_user,aps_sis.group_aps_student',
+        )
+        first_user.partner_id.is_student = True
+        second_user.partner_id.is_student = True
+        first_resource = self.env['aps.resources'].create({
+            'name': 'First Submission Question Preference Resource',
+            'has_question': 'yes',
+            'question': '<p>Question</p>',
+        })
+        second_resource = self.env['aps.resources'].create({
+            'name': 'Second Submission Question Preference Resource',
+            'has_question': 'yes',
+            'question': '<p>Question</p>',
+        })
+        first_task = self.env['aps.resource.task'].create({
+            'resource_id': first_resource.id,
+            'student_id': first_user.partner_id.id,
+        })
+        second_task = self.env['aps.resource.task'].create({
+            'resource_id': second_resource.id,
+            'student_id': first_user.partner_id.id,
+        })
+        other_user_task = self.env['aps.resource.task'].create({
+            'resource_id': first_resource.id,
+            'student_id': second_user.partner_id.id,
+        })
+        submissions = self.env['aps.resource.submission']
+        first_submission = submissions.create({
+            'task_id': first_task.id,
+            'state': 'assigned',
+        })
+        second_submission = submissions.create({
+            'task_id': second_task.id,
+            'state': 'assigned',
+        })
+        other_user_submission = submissions.create({
+            'task_id': other_user_task.id,
+            'state': 'assigned',
+        })
+
+        first_submission.with_user(first_user).write({
+            'show_answer_and_question_side_by_side': True,
+        })
+
+        self.assertTrue(
+            first_submission.with_user(first_user).show_answer_and_question_side_by_side
+        )
+        self.assertTrue(
+            second_submission.with_user(first_user).show_answer_and_question_side_by_side
+        )
+        self.assertFalse(
+            other_user_submission.with_user(second_user).show_answer_and_question_side_by_side
+        )
 
 
 class TestAPSStickerAwardUrl(TransactionCase):

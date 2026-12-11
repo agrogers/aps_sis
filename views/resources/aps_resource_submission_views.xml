@@ -383,7 +383,8 @@
                                     <field name="ai_answer_chunked_html" invisible="1"/>
                                     <field name="ai_feedback_items" invisible="1"/>
                                     <field name="ai_feedback_links" invisible="1"/>
-                                    <field name="feedback" widget="submission_feedback_viewer" nolabel="1" readonly="1" invisible="not has_feedback"/>
+                                    <field name="feedback" widget="submission_feedback_viewer" nolabel="1" readonly="1" invisible="not has_feedback or (show_answer_and_question_side_by_side and has_question != 'no')"/>
+                                    <field name="feedback" widget="submission_feedback_viewer" nolabel="1" readonly="1" options="{'show_answer': False}" invisible="not has_feedback or not show_answer_and_question_side_by_side or has_question == 'no'"/>
                                 </div>
                                 <div class="col-lg-1 d-flex flex-column gap-2">
                                     <button name="action_start_mark_with_ai"
@@ -423,7 +424,17 @@
                                 </group>
                             </div>
                             
-                            <details class="pt-4">
+                            <div class="row g-3 pt-4" invisible="not show_answer_and_question_side_by_side or has_question == 'no'">
+                                <div class="col-6">
+                                    <strong>Student Answer</strong>
+                                    <field name="answer" nolabel="1"/>
+                                </div>
+                                <div class="col-6">
+                                    <strong>Question</strong>
+                                    <field name="question" nolabel="1" readonly="not is_current_user_faculty"/>
+                                </div>
+                            </div>
+                            <details class="pt-4" invisible="show_answer_and_question_side_by_side and has_question != 'no'">
                                 <summary>Student Answer (Editable)</summary>
                                 <field name="answer" nolabel="1"/>
                             </details>
@@ -469,6 +480,7 @@
                             <field name="model_answer" nolabel="1" placeholder="Notes for this submission." readonly="1"/>
                         </page>
                         <page string="Question" class="tab-with-icon question-tab" name="question_page" invisible="has_question=='no'">
+                            <field name="show_answer_and_question_side_by_side" widget="boolean_toggle"/>
                             <field name="question" nolabel="1" readonly=""/>
                         </page>
                     </notebook>

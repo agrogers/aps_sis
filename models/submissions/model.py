@@ -320,6 +320,11 @@ class APSResourceSubmission(models.Model):
         string='Question',
         help='The question from the associated resource.'
     )
+    show_answer_and_question_side_by_side = fields.Boolean(
+        string='Show answer and question side-by-side',
+        compute='_compute_show_answer_and_question_side_by_side',
+        inverse='_inverse_show_answer_and_question_side_by_side',
+    )
     supporting_resources_buttons = fields.Json(
         string='Links',
         compute='_compute_supporting_resources_buttons',
@@ -752,6 +757,18 @@ class APSResourceSubmission(models.Model):
         faculty = self._get_current_faculty()
         for record in self:
             record.is_current_user_faculty = bool(faculty)
+
+    @api.depends_context('uid')
+    def _compute_show_answer_and_question_side_by_side(self):
+        value = self.env.user.show_answer_and_question_side_by_side
+        for record in self:
+            record.show_answer_and_question_side_by_side = value
+
+    def _inverse_show_answer_and_question_side_by_side(self):
+        if self:
+            self.env.user.show_answer_and_question_side_by_side = (
+                self[0].show_answer_and_question_side_by_side
+            )
 
     @api.depends('state', 'student_id', 'student_id.is_student', 'create_uid')
     def _compute_can_student_delete(self):

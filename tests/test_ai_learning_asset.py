@@ -1,3 +1,5 @@
+import base64
+
 from odoo.exceptions import AccessError, ValidationError
 from odoo.tests.common import TransactionCase
 
@@ -119,3 +121,79 @@ class TestAPSLearningAsset(TransactionCase):
         asset.write({'topic': 'Biology'})
 
         self.assertEqual(asset.topic, 'Biology')
+
+    def test_inline_html_images_use_one_attachment_and_preserve_existing_references(self):
+        data_url = f'data:image/png;base64,{self.image}'
+        resource = self.env['aps.resources'].create({
+            'name': 'Inline Image Resource',
+            'notes': f'<p><img src="{data_url}"/></p><img src="{data_url}"/>',
+        })
+
+        self.assertNotIn(data_url, resource.notes)
+        attachments = self.env['ir.attachment'].search([
+            ('res_model', '=', resource._name),
+            ('res_id', '=', resource.id),
+            ('mimetype', '=', 'image/png'),
+        ])
+        self.assertEqual(len(attachments), 1)
+        asset = self.env['aps.learning.asset'].search([
+            ('source_attachment_id', '=', attachments.id),
+        ])
+        self.assertEqual(len(asset), 1)
+        self.assertFalse(asset.image)
+        self.assertIn(
+            f'/web/image/ir.attachment/{attachments.id}/datas',
+            resource.notes,
+        )
+        self.assertEqual(asset._get_image_bytes(), base64.b64decode(self.image))
+
+    def test_asset_image_url_reuses_the_original_asset(self):
+        asset = self.env['aps.learning.asset'].create({
+            'name': 'Reusable Image URL',
+            'image': self.image,
+        })
+
+        linked_asset = self.env['aps.learning.asset']._get_or_create_from_image_source(
+            asset.image_url,
+        )
+        linked_attachment_asset = self.env['aps.learning.asset']._get_or_create_from_image_source(
+            '/web/image/ir.attachment/%s/datas' % asset._get_image_attachment().id,
+        )
+
+        self.assertEqual(linked_asset, asset)
+        self.assertEqual(linked_attachment_asset, asset)
+        self.assertFalse(self.env['aps.learning.asset'].search([
+            ('source_model', '=', 'aps.learning.asset'),
+            ('source_res_id', '=', asset.id),
+        ]))
+
+    def test_user_ratings_compute_average_and_remove_cleared_ratings(self):
+        asset = self.env['aps.learning.asset'].create({
+            'name': 'Rated Diagram',
+            'image': self.image,
+        })
+        first_user = self._create_user('First Rater', 'base.group_user')
+        second_user = self._create_user('Second Rater', 'base.group_user')
+
+        self.assertEqual(
+            asset.with_user(first_user)._rate_for_current_user(['great']),
+            ['great'],
+        )
+        self.assertEqual(
+            asset.with_user(second_user)._rate_for_current_user(['ok']),
+            ['ok'],
+        )
+        self.assertEqual(asset.rating_count, 2)
+        self.assertEqual(asset.rating_average, 1.5)
+
+        asset.with_user(first_user)._rate_for_current_user(['wrong', 'ugly'])
+        self.assertEqual(asset.rating_average, -0.5)
+        with self.assertRaises(ValidationError):
+            asset.with_user(first_user)._rate_for_current_user(['great', 'wrong'])
+
+        self.assertEqual(
+            asset.with_user(first_user)._rate_for_current_user([]),
+            [],
+        )
+        self.assertEqual(asset.rating_count, 1)
+        self.assertEqual(asset.rating_average, 1.0)

@@ -130,6 +130,11 @@ class APSResource(models.Model):
         return res
 
     def write(self, vals):
+        if vals.get('ai_targeted_feedback'):
+            vals = dict(vals)
+            primary_ocr_tag = self._get_ocr_required_primary_tag(create=True)
+            vals['tag_ids'] = list(vals.get('tag_ids') or []) + [(4, primary_ocr_tag.id)]
+
         # Apply lazy loading and aspect-ratio to notes HTML before saving
         if 'notes' in vals and vals['notes'] and not self.env.context.get('_skip_image_processing'):
             html = self._add_lazy_loading(vals['notes'])
@@ -308,6 +313,18 @@ class APSResource(models.Model):
                 tag_ids = parents.mapped('tag_ids').ids
                 if tag_ids:
                     vals['tag_ids'] = [(6, 0, tag_ids)]
+
+        primary_ocr_tag = (
+            self._get_ocr_required_primary_tag(create=True)
+            if any(vals.get('ai_targeted_feedback') for vals in vals_list)
+            else False
+        )
+        if primary_ocr_tag:
+            for vals in vals_list:
+                if vals.get('ai_targeted_feedback'):
+                    vals['tag_ids'] = list(vals.get('tag_ids') or []) + [
+                        (4, primary_ocr_tag.id),
+                    ]
 
         records = super().create(vals_list)
         # Ensure primary_parent_id is set whenever parents exist on new records

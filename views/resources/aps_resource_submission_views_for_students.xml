@@ -175,7 +175,17 @@
                                 OCR was attempted but did not produce a text version. The submission can still be graded.
                             </div>
 
-                            <field name="answer" invisible="has_feedback" readonly="due_status == 'locked' and not is_current_user_faculty"/>
+                            <div class="row g-3" invisible="not show_answer_and_question_side_by_side or has_question in ['no', 'hidden']">
+                                <div class="col-6">
+                                    <strong>Student Answer</strong>
+                                    <field name="answer" nolabel="1" readonly="has_feedback or (due_status == 'locked' and not is_current_user_faculty)"/>
+                                </div>
+                                <div class="col-6">
+                                    <strong>Question</strong>
+                                    <field name="question" nolabel="1" readonly="not is_current_user_faculty"/>
+                                </div>
+                            </div>
+                            <field name="answer" invisible="has_feedback or (show_answer_and_question_side_by_side and has_question not in ['no', 'hidden'])" readonly="due_status == 'locked' and not is_current_user_faculty"/>
 
                             <div class="row g-3" invisible="not has_feedback">
                                 <field name="ai_targeted_feedback" invisible="1"/>
@@ -183,7 +193,8 @@
                                 <field name="ai_answer_chunked_html" invisible="1"/>
                                 <field name="ai_feedback_items" invisible="1"/>
                                 <field name="ai_feedback_links" invisible="1"/>
-                                <field name="feedback" widget="submission_feedback_viewer" nolabel="1" readonly="1"/>
+                                <field name="feedback" widget="submission_feedback_viewer" nolabel="1" readonly="1" invisible="show_answer_and_question_side_by_side and has_question not in ['no', 'hidden']"/>
+                                <field name="feedback" widget="submission_feedback_viewer" nolabel="1" readonly="1" options="{'show_answer': False}" invisible="not show_answer_and_question_side_by_side or has_question in ['no', 'hidden']"/>
 
                                 <field name="answer" nolabel="1" placeholder="Enter your answer here." 
                                     readonly="state == 'complete' or (state == 'submitted' and not is_current_user_faculty) or (due_status == 'locked' and not is_current_user_faculty)" 
@@ -249,6 +260,7 @@
                             <field name="model_answer" nolabel="1" placeholder="Model answer for this submission."/>
                         </page>
                         <page string="Question" name="question_page" class="default-page tab-with-icon question-tab" invisible="has_question == 'no' or has_question == 'hidden'">
+                            <field name="show_answer_and_question_side_by_side" widget="boolean_toggle"/>
                             <field name="question" nolabel="1" readonly="not is_current_user_faculty"/>
                         </page>
                         <page string="Notes" name="resource_notes_page" class="tab-with-icon notes-tab" invisible="resource_has_notes == 'no' or not resource_notes">

@@ -303,6 +303,14 @@ class APSResource(models.Model):
             'freeform scanned-exam assessment.'
         ),
     )
+
+    def _get_ocr_required_primary_tag(self, create=False):
+        tag_model = self.env['aps.resource.tags']
+        tag = tag_model.search([('name', '=ilike', 'OCR Required Primary')], limit=1)
+        if not tag and create:
+            tag = tag_model.create({'name': 'OCR Required Primary'})
+        return tag
+
     task_ids = fields.One2many('aps.resource.task', 'resource_id', string='Tasks')
     parent_ids = fields.Many2many('aps.resources', 'aps_resources_rel', 'child_id', 'parent_id',
                                   string='Parent Resources', domain="[('id', '!=', id)]")
@@ -629,6 +637,15 @@ class APSResource(models.Model):
     )
     def _onchange_ai_prompt_preview_fields(self):
         self._compute_ai_active_prompts()
+
+    @api.onchange('ai_targeted_feedback')
+    def _onchange_ai_targeted_feedback_add_ocr_tag(self):
+        tag = self._get_ocr_required_primary_tag()
+        if not tag:
+            return
+        for record in self.filtered('ai_targeted_feedback'):
+            if tag not in record.tag_ids:
+                record.tag_ids = [(4, tag.id)]
 
     @api.onchange('ai_table_of_results')
     def _onchange_ai_table_of_results(self):

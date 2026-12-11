@@ -351,7 +351,8 @@ Records a **single student attempt** at a resource. This is the primary data sou
 | Avatar | `aps.avatar` | Gamification avatars linked to students |
 | Avatar Category | `aps.avatar.category` | Groups avatars into themed sets |
 | Time Tracking | `aps.time.tracking` | Per-subject study-time log entries |
-| Reusable Learning Asset | `aps.learning.asset` | Stores shared images and private AI Tutor-generated assets; tutor assets retain generic initiating model/record metadata separately from their originating tutor message |
+| Reusable Learning Asset | `aps.learning.asset` | Links shared or private images to their existing attachment/field storage, tracks per-user ratings and an average, and records AI Tutor image provenance |
+| Learning Asset Rating | `aps.learning.asset.rating` | Stores each user's selected image rating and score; unrated users have no rating row |
 | Dashboard (transient) | `aps.dashboard` | Aggregated KPI values for UI rendering |
 | Assign Wizard (transient) | `aps.assign.students.wizard` | Bulk resource → student assignment |
 | Submission Mass Update Wizard | `aps.submission.mass.update.wizard` | Batch grade/update submissions |
@@ -388,11 +389,13 @@ Records a **single student attempt** at a resource. This is the primary data sou
 | Tags / Types | Read | Full CRUD |
 
 Record-level rules enforce that students can only access their own task and submission records.
-AI Tutor-generated learning assets remain private to their tutor owner. Their
-`context_model` and `context_res_id` fields record the initiating business
-record without a model-specific foreign key; `origin_model` and `origin_res_id`
-continue to identify the tutor message that generated the asset. Automated
-asset discovery and reuse from these links are future work.
+Images in resource and submission HTML are linked to learning assets. Existing
+`/web/image` and `/web/content` references are preserved; inline data images are
+stored in an attachment and rewritten to reference it. Assets point to that
+attachment or image field rather than copying the bytes. AI Tutor-generated
+assets remain private to their tutor owner; their `context_model` and
+`context_res_id` fields record the initiating business record, while
+`origin_model` and `origin_res_id` identify the generating tutor message.
 
 ---
 

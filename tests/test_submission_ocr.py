@@ -26,6 +26,42 @@ class TestSubmissionOcr(TransactionCase):
             'task_id': task.id,
         })
 
+    def test_targeted_feedback_write_adds_primary_ocr_tag_and_preserves_existing_tags(self):
+        primary_tag = self.env['aps.resource.tags'].create({
+            'name': 'OCR Required Primary',
+        })
+        existing_tag = self.env['aps.resource.tags'].create({
+            'name': 'Existing Resource Tag',
+        })
+        self.resource.write({'tag_ids': [(4, existing_tag.id)]})
+
+        self.resource.write({'ai_targeted_feedback': True})
+
+        self.assertIn(primary_tag, self.resource.tag_ids)
+        self.assertIn(existing_tag, self.resource.tag_ids)
+
+    def test_targeted_feedback_onchange_updates_tags_immediately(self):
+        primary_tag = self.env['aps.resource.tags'].create({
+            'name': 'OCR Required Primary',
+        })
+        resource = self.env['aps.resources'].new({'ai_targeted_feedback': True})
+
+        resource._onchange_ai_targeted_feedback_add_ocr_tag()
+
+        self.assertIn('OCR Required Primary', resource.tag_ids.mapped('name'))
+
+    def test_targeted_feedback_create_adds_missing_primary_ocr_tag(self):
+        resource = self.env['aps.resources'].create({
+            'name': 'Targeted Feedback Resource',
+            'ai_targeted_feedback': True,
+        })
+
+        primary_tag = self.env['aps.resource.tags'].search([
+            ('name', '=ilike', 'OCR Required Primary'),
+        ], limit=1)
+        self.assertTrue(primary_tag)
+        self.assertIn(primary_tag, resource.tag_ids)
+
     def test_image_only_answer_is_queued_without_running_ocr_in_request(self):
         answer = '<p><img src="/web/image/123/answer.png"></p>'
         with (

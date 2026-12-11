@@ -5,11 +5,13 @@
         <field name="model">aps.learning.asset</field>
         <field name="arch" type="xml">
             <list string="AI Learning Assets">
-                <field name="image" widget="image" options="{'size': [32, 32]}" string=" "/>
+                <field name="image_preview" widget="image" options="{'size': [32, 32]}" string=" "/>
                 <field name="name"/>
                 <field name="topic" optional="show"/>
                 <field name="subject_ids" widget="many2many_tags" optional="hide"/>
                 <field name="creation_method"/>
+                <field name="rating_average" optional="show"/>
+                <field name="rating_count" optional="hide"/>
                 <field name="generated_at" optional="hide"/>
                 <field name="generation_cost" optional="hide" digits="[16,6]"/>
                 <field name="active" optional="hide"/>
@@ -36,8 +38,15 @@
                             <field name="alt_text"/>
                         </group>
                         <group string="Image">
-                            <field name="image" widget="image" options="{'size': [256, 256]}" nolabel="1"/>
+                            <field name="image" widget="image" options="{'size': [256, 256]}" nolabel="1"
+                                invisible="source_attachment_id"/>
+                            <field name="image_preview" widget="image" options="{'size': [256, 256]}" nolabel="1"
+                                invisible="not source_attachment_id"/>
                         </group>
+                    </group>
+                    <group string="Ratings">
+                        <field name="rating_average"/>
+                        <field name="rating_count"/>
                     </group>
                     <group string="Provenance">
                         <field name="creation_method"/>

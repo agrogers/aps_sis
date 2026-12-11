@@ -6,7 +6,7 @@ from html import unescape
 from urllib.parse import urlsplit
 
 from odoo import _, api, fields, models
-from odoo.exceptions import UserError, ValidationError
+from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.tools.mimetypes import guess_mimetype
 
 
@@ -16,7 +16,7 @@ _IMAGE_SRC_RE = re.compile(
     re.IGNORECASE,
 )
 _ATTACHMENT_IMAGE_PATH_RE = re.compile(
-    r"^/web/(?:image|content)/(\d+)(?:[-/].*)?$"
+    r"^/web/(?:image|content)/(?:ir\.attachment/)?(\d+)(?:[-/].*)?$"
 )
 _FIELD_IMAGE_PATH_RE = re.compile(
     r"^/web/image/([\w.]+)/(\d+)/(\w+)(?:/.*)?$"
@@ -352,6 +352,11 @@ class APSLearningAsset(models.Model):
         attachment.check_access('read')
         if not (attachment.mimetype or '').startswith('image/'):
             raise UserError(_('The attachment is not an image.'))
+        if attachment.res_model == self._name and attachment.res_field == 'image':
+            asset = self.sudo().browse(attachment.res_id).exists().with_user(self.env.user)
+            if asset:
+                asset.check_access('read')
+                return asset
         asset = self.sudo().search([
             ('source_attachment_id', '=', attachment.id),
         ], limit=1)
@@ -378,15 +383,6 @@ class APSLearningAsset(models.Model):
         value = source[field_name]
         if not value:
             raise UserError(_('The image source field is empty.'))
-        attachment = self.env['ir.attachment'].sudo().search([
-            ('res_model', '=', source._name),
-            ('res_id', '=', source.id),
-            ('res_field', '=', field_name),
-        ], limit=1)
-        if attachment:
-            return self._get_or_create_for_attachment(
-                attachment.with_user(self.env.user), name=name
-            )
         asset = self.sudo().search([
             ('source_model', '=', source._name),
             ('source_res_id', '=', source.id),
@@ -396,6 +392,15 @@ class APSLearningAsset(models.Model):
             asset = asset.with_user(self.env.user)
             asset.check_access('read')
             return asset
+        attachment = self.env['ir.attachment'].sudo().search([
+            ('res_model', '=', source._name),
+            ('res_id', '=', source.id),
+            ('res_field', '=', field_name),
+        ], limit=1)
+        if attachment:
+            return self._get_or_create_for_attachment(
+                attachment.with_user(self.env.user), name=name
+            )
         asset = self.sudo().create({
             'name': name or source.display_name or field_name,
             'source_model': source._name,
@@ -414,7 +419,7 @@ class APSLearningAsset(models.Model):
             if not source_record:
                 raise UserError(_('Inline images must be attached to a source record.'))
             source_record.ensure_one()
-            source_record.check_access('write')
+            source_record.check_access('read')
             try:
                 image_bytes = base64.b64decode(data_match.group(2), validate=True)
             except (ValueError, binascii.Error) as exc:
@@ -428,12 +433,28 @@ class APSLearningAsset(models.Model):
                 raise ValidationError(_('The inline image format does not match its data.'))
             checksum = hashlib.sha256(image_bytes).hexdigest()[:16]
             extension = mime_type.split('/', 1)[1].replace('jpeg', 'jpg')
+            existing_attachments = self.env['ir.attachment'].sudo().search([
+                ('checksum', '=', hashlib.sha1(image_bytes).hexdigest()),
+                ('mimetype', '=like', 'image/%'),
+            ])
+            for existing_attachment in existing_attachments:
+                existing_attachment = existing_attachment.with_user(self.env.user)
+                try:
+                    existing_attachment.check_access('read')
+                except AccessError:
+                    continue
+                if existing_attachment.raw == image_bytes:
+                    return self._get_or_create_for_attachment(
+                        existing_attachment,
+                        name=name,
+                    )
             attachment = self.env['ir.attachment'].search([
                 ('checksum', '=', hashlib.sha1(image_bytes).hexdigest()),
                 ('res_model', '=', source_record._name),
                 ('res_id', '=', source_record.id),
             ], limit=1)
             if not attachment:
+                source_record.check_access('write')
                 attachment = self.env['ir.attachment'].create({
                     'name': name or '%s-%s.%s' % (source_record._name, checksum, extension),
                     'type': 'binary',
@@ -461,15 +482,19 @@ class APSLearningAsset(models.Model):
             source_record = self.env[model_name].browse(int(record_id)).exists()
             if not source_record:
                 raise UserError(_('The image source record no longer exists.'))
+            if model_name == self._name and field_name in ('image', 'image_preview'):
+                source_record.check_access('read')
+                return source_record
             return self._get_or_create_for_source_field(
                 source_record, field_name, name=name
             )
         return self.browse()
 
     @api.model
-    def _prepare_html_image_assets(self, html_value, source_record=None, field_name=None):
+    def _prepare_html_image_assets(self, html_value, source_record=None):
+        html_value = str(html_value or '')
         if not html_value or '<img' not in html_value.lower():
-            return html_value or '', self.browse()
+            return html_value, self.browse()
         assets = self.browse()
         updated_html = html_value
         inline_assets = {}
@@ -494,7 +519,7 @@ class APSLearningAsset(models.Model):
             if cache_key:
                 inline_assets[cache_key] = asset
                 attachment = asset.source_attachment_id
-                replacement = '/web/image/%s' % attachment.id
+                replacement = '/web/image/ir.attachment/%s/datas' % attachment.id
                 new_tag = (
                     tag[:source_match.start()]
                     + source_match.group('prefix')
