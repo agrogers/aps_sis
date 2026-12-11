@@ -54,6 +54,63 @@
     height: auto;
 }
 
+.aps-ai-model-answer-floating {
+    position: fixed;
+    z-index: 1100;
+    top: 5rem;
+    right: 1rem;
+    display: flex;
+    flex-direction: column;
+    width: min(50vw, 48rem);
+    max-width: calc(100vw - 1rem);
+    max-height: 80vh;
+    overflow: hidden;
+    border: 1px solid var(--aps-feedback-panel-border);
+    border-radius: 12px;
+    background: var(--aps-feedback-panel-background);
+    box-shadow: 0 12px 32px rgba(35, 59, 89, 0.2);
+}
+
+.aps-ai-model-answer-floating-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex: 0 0 auto;
+    padding: 0.75rem 1rem;
+    border-bottom: 1px solid var(--aps-feedback-panel-border);
+    background: var(--aps-feedback-title-background);
+    color: var(--aps-feedback-title-color);
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+}
+
+.aps-ai-model-answer-floating-header:active {
+    cursor: grabbing;
+}
+
+.aps-ai-model-answer-floating-body {
+    min-height: 0;
+    overflow: auto;
+    padding: 1rem;
+}
+
+.aps-ai-model-answer {
+    line-height: 1.7;
+}
+
+.aps-ai-model-answer img {
+    max-width: 100%;
+    height: auto;
+}
+
+@media (max-width: 767.98px) {
+    .aps-ai-model-answer-floating {
+        width: calc(100vw - 1rem);
+        max-height: 75vh;
+    }
+}
+
 .aps-ai-feedback-answer.is-images-hidden img {
     display: none !important;
 }
@@ -143,7 +200,7 @@
     max-width: 100%;
     padding: 0.25rem 0.5rem;
     border: var(--aps-ai-feedback-border-width) solid var(--aps-ai-feedback-accent);
-    border-radius: 999px;
+    border-radius: 1rem;
     background: var(--aps-feedback-item-background);
     text-align: left;
     transition: border-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;

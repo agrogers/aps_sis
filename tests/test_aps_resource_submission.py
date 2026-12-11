@@ -1992,3 +1992,83 @@ class TestAPSAITargetedFeedback(TransactionCase):
 
         self.assertEqual(targeted['feedback_items'][0]['id'], 'f1')
         self.assertEqual(targeted['feedback_links'], [{'feedback_id': 'f1', 'chunk_ids': ['c2']}])
+
+    def test_extract_targeted_feedback_links_awarded_and_unawarded_attempts(self):
+        ai_model = self.env['aps.ai.model']
+        chunk_data = {
+            'chunks': [
+                {'id': 'c1', 'text': 'A relevant explanation.'},
+                {'id': 'c2', 'text': 'Supporting evidence.'},
+            ],
+            'chunked_html': (
+                '<span data-chunk-id="c1">A relevant explanation.</span>'
+                '<span data-chunk-id="c2">Supporting evidence.</span>'
+            ),
+        }
+        parsed = {
+            'results_table': (
+                '| Markpoint | Marks |\n'
+                '| --- | ---: |\n'
+                '| Identifies the cause | 1 |\n'
+                '| Mentions transfer but not its direction | 0 |\n'
+                '| No relevant attempt | 0 |'
+            ),
+            'feedback': [
+                {'id': 'f1', 'text': 'Identifies the cause', 'type': 'success'},
+                {'id': 'f2', 'text': 'Clarify transfer direction', 'type': 'info'},
+                {'id': 'f3', 'text': 'No relevant attempt', 'type': 'error'},
+            ],
+            'links': [
+                {
+                    'feedback_id': 'f1',
+                    'chunk_ids': ['c1', 'c404', 'c1'],
+                    'table_row_indices': [1, 1, 0, -1, '2', True],
+                },
+                {
+                    'feedback_id': 'f2',
+                    'chunk_ids': ['c2'],
+                    'table_row_indices': [2, 2, 0],
+                },
+                {
+                    'feedback_id': 'f3',
+                    'chunk_ids': [],
+                    'table_row_indices': [3],
+                },
+                {
+                    'feedback_id': 'f404',
+                    'chunk_ids': ['c1'],
+                    'table_row_indices': [2],
+                },
+            ],
+        }
+
+        targeted = ai_model._extract_targeted_feedback(parsed, json.dumps(parsed), chunk_data)
+
+        self.assertEqual(
+            targeted['feedback_links'],
+            [
+                {
+                    'feedback_id': 'f1',
+                    'chunk_ids': ['c1'],
+                    'table_row_indices': [1],
+                },
+                {
+                    'feedback_id': 'f2',
+                    'chunk_ids': ['c2'],
+                    'table_row_indices': [2],
+                },
+            ],
+        )
+
+    def test_output_schema_describes_awarded_results_table_links(self):
+        ai_model = self.env['aps.ai.model']
+        prompts = self.env['ai_prompts'].new([
+            {'prompt_name': 'Results Table Test', 'message_section': 'results_table'},
+            {'prompt_name': 'Targeted Feedback Test', 'message_section': 'targeted_feedback'},
+        ])
+
+        schema = ai_model._build_output_schema(prompts, out_of_marks=2)
+
+        self.assertIn('"table_row_indices": [1]', schema)
+        self.assertIn('evidence of a student attempt', schema)
+        self.assertIn('whether or not it was awarded', schema)

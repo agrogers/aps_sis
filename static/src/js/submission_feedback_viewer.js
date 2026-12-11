@@ -15,8 +15,106 @@ import { standardFieldProps } from "@web/views/fields/standard_field_props";
 
 const HIDE_IMAGES_STORAGE_PREFIX = "aps_sis.submission_feedback_viewer.hide_images";
 
+export class SubmissionModelAnswerDialog extends Component {
+    static template = "aps_sis.SubmissionModelAnswerDialog";
+    static props = {
+        modelAnswer: { type: String },
+        onClose: { type: Function },
+    };
+
+    setup() {
+        this.answerRef = useRef("answer");
+        this.dialogRef = useRef("dialog");
+        this.dragState = null;
+        this.state = useState({ position: null });
+        onMounted(() => this._renderMath());
+    }
+
+    get modelAnswerMarkup() {
+        return markup(this.props.modelAnswer);
+    }
+
+    get positionStyle() {
+        const position = this.state.position;
+        return position
+            ? `left: ${position.left}px; top: ${position.top}px; right: auto;`
+            : "";
+    }
+
+    onDragStart(ev) {
+        if (ev.button !== 0 || ev.target?.closest?.("button")) {
+            return;
+        }
+        ev.preventDefault();
+        const rect = this.dialogRef.el.getBoundingClientRect();
+        this.dragState = {
+            pointerId: ev.pointerId,
+            startX: ev.clientX,
+            startY: ev.clientY,
+            left: rect.left,
+            top: rect.top,
+        };
+        ev.currentTarget.setPointerCapture?.(ev.pointerId);
+    }
+
+    onDragMove(ev) {
+        if (!this.dragState || ev.pointerId !== this.dragState.pointerId) {
+            return;
+        }
+        const rect = this.dialogRef.el.getBoundingClientRect();
+        const visibleWidth = Math.min(96, rect.width);
+        const visibleHeaderHeight = Math.min(56, rect.height);
+        const minLeft = visibleWidth - rect.width;
+        const maxLeft = Math.max(0, window.innerWidth - visibleWidth);
+        const maxTop = Math.max(0, window.innerHeight - visibleHeaderHeight);
+        const left = this.dragState.left + ev.clientX - this.dragState.startX;
+        const top = this.dragState.top + ev.clientY - this.dragState.startY;
+        this.state.position = {
+            left: Math.min(maxLeft, Math.max(minLeft, left)),
+            top: Math.min(maxTop, Math.max(0, top)),
+        };
+    }
+
+    onDragEnd(ev) {
+        if (!this.dragState || ev.pointerId !== this.dragState.pointerId) {
+            return;
+        }
+        if (ev.currentTarget.hasPointerCapture?.(ev.pointerId)) {
+            ev.currentTarget.releasePointerCapture(ev.pointerId);
+        }
+        this.dragState = null;
+    }
+
+    onClose() {
+        this.props.onClose();
+    }
+
+    _renderMath() {
+        const answer = this.answerRef.el;
+        if (!answer || !window.renderMathInElement) {
+            return;
+        }
+        try {
+            window.renderMathInElement(answer, {
+                delimiters: [
+                    { left: "$$", right: "$$", display: true },
+                    { left: "$", right: "$", display: false },
+                    { left: "\\(", right: "\\)", display: false },
+                    { left: "\\[", right: "\\]", display: true },
+                ],
+                throwOnError: false,
+                ignoredTags: ["script", "noscript", "style", "textarea", "pre", "code", "option"],
+                ignoredClasses: ["katex", "katex-html"],
+            });
+        } catch {
+            // Preserve the model answer if math rendering fails.
+        }
+    }
+}
+
 export class SubmissionFeedbackViewer extends Component {
     static template = "aps_sis.SubmissionFeedbackViewer";
+    static components = { SubmissionModelAnswerDialog };
     static props = {
         ...standardFieldProps,
         answerField: { type: String, optional: true },
@@ -30,6 +128,7 @@ export class SubmissionFeedbackViewer extends Component {
         this.state = useState({
             activeFeedbackId: undefined,
             hideImages: this._loadHideImagesPreference(),
+            modelAnswerDialogOpen: false,
         });
         onWillUpdateProps((nextProps) => {
             if (
@@ -37,6 +136,7 @@ export class SubmissionFeedbackViewer extends Component {
                 || nextProps.record.resId !== this.props.record.resId
             ) {
                 this.state.activeFeedbackId = undefined;
+                this.state.modelAnswerDialogOpen = false;
             }
             if (
                 this._getHideImagesStorageKey(nextProps.record)
@@ -85,6 +185,10 @@ export class SubmissionFeedbackViewer extends Component {
         return this.props.record.data.ai_answer_chunked_html || "";
     }
 
+    get shouldRenderChunkedAnswer() {
+        return this.isTargeted || Object.keys(this.tableFeedbackIdByRow).length > 0;
+    }
+
     get answerHasImages() {
         const answerField = this.props.answerField || "answer";
         return /<img\b/i.test(this.props.record.data[answerField] || "");
@@ -125,6 +229,35 @@ export class SubmissionFeedbackViewer extends Component {
                 }
             }
             map[link.feedback_id] = existing;
+        }
+        return map;
+    }
+
+    get tableFeedbackIdByRow() {
+        const feedbackItemsById = new Map(this.feedbackItems.map((item) => [item.id, item]));
+        const links = this.props.record.data.ai_feedback_links;
+        const map = {};
+        for (const link of Array.isArray(links) ? links : []) {
+            const feedbackItem = feedbackItemsById.get(link?.feedback_id);
+            const consolidatedItem = feedbackItem && this.consolidatedFeedbackItems.find(
+                (item) => (
+                    String(item.text || "").trim() === String(feedbackItem.text || "").trim()
+                    && String(item.justification || "").trim() === String(feedbackItem.justification || "").trim()
+                )
+            );
+            if (
+                !consolidatedItem
+                || !Array.isArray(link.chunk_ids)
+                || !link.chunk_ids.some((chunkId) => Number.isInteger(this.chunkOrderById[chunkId]))
+            ) {
+                continue;
+            }
+            for (const rowIndex of Array.isArray(link.table_row_indices) ? link.table_row_indices : []) {
+                if (!Number.isInteger(rowIndex) || rowIndex < 1 || map[rowIndex]) {
+                    continue;
+                }
+                map[rowIndex] = consolidatedItem.id;
+            }
         }
         return map;
     }
@@ -264,8 +397,23 @@ export class SubmissionFeedbackViewer extends Component {
         return !!this.props.record.data.has_ai_feedback;
     }
 
+    get canShowModelAnswer() {
+        const data = this.props.record.data;
+        if (!data.model_answer || data.model_answer_is_notes) {
+            return false;
+        }
+        if (data.is_current_user_faculty) {
+            return true;
+        }
+        return (
+            data.state !== "assigned"
+            && data.has_answer !== "hidden"
+            && !data.is_exam_condition_active
+        );
+    }
+
     get answerMarkup() {
-        if (this.isTargeted && this.answerChunkedHtml) {
+        if (this.shouldRenderChunkedAnswer && this.answerChunkedHtml) {
             const answerField = this.props.answerField || "answer";
             const originalAnswer = this.props.record.data[answerField] || "";
             const parser = new DOMParser();
@@ -363,7 +511,46 @@ export class SubmissionFeedbackViewer extends Component {
     }
 
     get feedbackMarkup() {
-        return markup(this.props.record.data[this.props.name] || '<p class="text-muted mb-0">No feedback available.</p>');
+        const feedbackHtml = this.props.record.data[this.props.name] || '<p class="text-muted mb-0">No feedback available.</p>';
+        if (!this.showAnswer) {
+            return markup(feedbackHtml);
+        }
+        const feedbackByRow = this.tableFeedbackIdByRow;
+        if (!Object.keys(feedbackByRow).length) {
+            return markup(feedbackHtml);
+        }
+
+        const parser = new DOMParser();
+        const feedbackDoc = parser.parseFromString(`<div>${feedbackHtml}</div>`, "text/html");
+        const feedbackRoot = feedbackDoc.body.firstElementChild;
+        const table = feedbackRoot?.querySelector("table");
+        const rows = Array.from(table?.rows || []).filter(
+            (row) => row.parentElement.tagName !== "THEAD" && row.parentElement.tagName !== "TFOOT"
+        );
+        for (const [index, row] of rows.entries()) {
+            const feedbackId = feedbackByRow[index + 1];
+            const item = this.feedbackItems.find((feedbackItem) => feedbackItem.id === feedbackId);
+            const firstCell = row.querySelector("th, td");
+            if (!item || !firstCell) {
+                continue;
+            }
+            const button = feedbackDoc.createElement("button");
+            button.type = "button";
+            button.className = `aps-ai-feedback-item ${this._buildItemClass(item)}`;
+            button.dataset.feedbackId = feedbackId;
+            for (const boldElement of Array.from(firstCell.querySelectorAll("strong, b"))) {
+                const parent = boldElement.parentNode;
+                while (boldElement.firstChild) {
+                    parent.insertBefore(boldElement.firstChild, boldElement);
+                }
+                boldElement.remove();
+            }
+            while (firstCell.firstChild) {
+                button.appendChild(firstCell.firstChild);
+            }
+            firstCell.appendChild(button);
+        }
+        return markup(feedbackRoot?.innerHTML || feedbackHtml);
     }
 
     _openOcrTextSections(root) {
@@ -411,6 +598,23 @@ export class SubmissionFeedbackViewer extends Component {
         const feedbackId = ev.currentTarget.dataset.feedbackId;
         this.shouldScrollActiveChunkIntoView = true;
         this.state.activeFeedbackId = feedbackId === this.currentFeedbackId ? null : feedbackId;
+    }
+
+    onFeedbackTableClick(ev) {
+        const target = ev.target?.closest ? ev.target : ev.target?.parentElement;
+        const button = target?.closest("button.aps-ai-feedback-item[data-feedback-id]");
+        if (!button || !ev.currentTarget.contains(button)) {
+            return;
+        }
+        this.onFeedbackClick({ currentTarget: button });
+    }
+
+    onModelAnswerClick() {
+        this.state.modelAnswerDialogOpen = true;
+    }
+
+    onModelAnswerDialogClose() {
+        this.state.modelAnswerDialogOpen = false;
     }
 }
 

@@ -1,5 +1,32 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <templates xml:space="preserve">
+    <t t-name="aps_sis.SubmissionModelAnswerDialog">
+        <div class="aps-ai-model-answer-floating"
+             role="dialog"
+             aria-modal="false"
+             aria-label="Model Answer"
+             t-att-style="positionStyle"
+             t-ref="dialog">
+            <div class="aps-ai-model-answer-floating-header"
+                 t-on-pointerdown="onDragStart"
+                 t-on-pointermove="onDragMove"
+                 t-on-pointerup="onDragEnd"
+                 t-on-pointercancel="onDragEnd">
+                <span class="fw-semibold">Model Answer</span>
+                <button type="button"
+                        class="btn-close"
+                        aria-label="Close model answer"
+                        title="Close model answer"
+                        t-on-click="onClose"/>
+            </div>
+            <div class="aps-ai-model-answer-floating-body">
+                <div class="aps-ai-model-answer"
+                     t-ref="answer"
+                     t-out="modelAnswerMarkup"/>
+            </div>
+        </div>
+    </t>
+
     <t t-name="aps_sis.SubmissionFeedbackViewer">
         <div t-att-class="showAnswer ? 'aps-ai-feedback-viewer row g-3' : 'aps-ai-feedback-viewer'"
              t-ref="viewer">
@@ -29,6 +56,14 @@
                                  title="This submission has AI-generated feedback"
                                  style="width: 24px; height: 24px;"/>
                             <span>Feedback</span>
+                            <button t-if="canShowModelAnswer"
+                                    type="button"
+                                    class="btn btn-sm btn-outline-primary ms-auto text-nowrap"
+                                    aria-label="Open model answer"
+                                    title="Open model answer"
+                                    t-on-click="onModelAnswerClick">
+                                Model Answer
+                            </button>
                         </div>
                         <div class="aps-ai-feedback-body">
                             <t t-if="hasStructuredItems">
@@ -50,10 +85,13 @@
                                         <span t-esc="activeJustification"/>
                                     </div>
                                 </t>
-                                <div class="aps-ai-feedback-summary mt-3" t-out="feedbackMarkup"/>
+                                <div class="aps-ai-feedback-summary mt-3"
+                                     t-out="feedbackMarkup"
+                                     t-on-click="onFeedbackTableClick"/>
                             </t>
                             <t t-else="">
-                                <div t-out="feedbackMarkup"/>
+                                <div t-out="feedbackMarkup"
+                                     t-on-click="onFeedbackTableClick"/>
                             </t>
                         </div>
                     </div>
@@ -62,6 +100,9 @@
             <t t-else="">
                 <t t-out="feedbackMarkup"/>
             </t>
+            <SubmissionModelAnswerDialog t-if="state.modelAnswerDialogOpen"
+                                         modelAnswer="props.record.data.model_answer"
+                                         onClose.bind="onModelAnswerDialogClose"/>
         </div>
     </t>
 </templates>

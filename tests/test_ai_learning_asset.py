@@ -147,6 +147,26 @@ class TestAPSLearningAsset(TransactionCase):
         )
         self.assertEqual(asset._get_image_bytes(), base64.b64decode(self.image))
 
+    def test_missing_html_image_attachment_does_not_block_resource_save(self):
+        missing_attachment = self.env['ir.attachment'].create({
+            'name': 'Missing image.png',
+            'datas': self.image,
+            'mimetype': 'image/png',
+        })
+        attachment_id = missing_attachment.id
+        missing_attachment.unlink()
+        image_url = f'/web/image/ir.attachment/{attachment_id}/datas'
+
+        resource = self.env['aps.resources'].create({
+            'name': 'Missing Image Attachment Resource',
+            'notes': f'<p><img src="{image_url}"/></p>',
+        })
+
+        self.assertIn(image_url, resource.notes)
+        self.assertFalse(self.env['aps.learning.asset'].search([
+            ('source_attachment_id', '=', attachment_id),
+        ]))
+
     def test_asset_image_url_reuses_the_original_asset(self):
         asset = self.env['aps.learning.asset'].create({
             'name': 'Reusable Image URL',

@@ -1,6 +1,7 @@
 import base64
 import binascii
 import hashlib
+import logging
 import re
 from html import unescape
 from urllib.parse import urlsplit
@@ -26,6 +27,7 @@ _IMAGE_DATA_URI_RE = re.compile(
     re.IGNORECASE,
 )
 _RATING_VALUES = ("great", "ok", "wrong", "ugly", "unhelpful")
+_logger = logging.getLogger(__name__)
 
 
 class APSLearningAsset(models.Model):
@@ -472,7 +474,17 @@ class APSLearningAsset(models.Model):
         if attachment_match:
             attachment = self.env['ir.attachment'].browse(int(attachment_match.group(1))).exists()
             if not attachment:
-                raise UserError(_('The image attachment no longer exists.'))
+                record_label = (
+                    '%s,%s' % (source_record._name, source_record.id)
+                    if source_record
+                    else 'unknown source record'
+                )
+                _logger.warning(
+                    'Ignoring missing HTML image attachment %s referenced by %s',
+                    attachment_match.group(1),
+                    record_label,
+                )
+                return self.browse()
             return self._get_or_create_for_attachment(attachment, name=name)
         field_match = _FIELD_IMAGE_PATH_RE.fullmatch(parsed.path)
         if field_match:
