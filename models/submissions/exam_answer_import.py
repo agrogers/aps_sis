@@ -17,6 +17,7 @@ from odoo.tools import is_html_empty
 _logger = logging.getLogger(__name__)
 
 _EXAM_ANSWER_IMPORT_PROCESSOR = 'exam_submission_answers'
+_EXAM_ANSWER_IMPORT_COMMON_PROMPT = 'Exam Submission Answer Import Common'
 _EXAM_ANSWER_IMPORT_PROMPT = 'Exam Submission Answer Import'
 _EXAM_ANSWER_IMPORT_RESOURCE_ID_PROMPT = 'Exam Submission Answer Import by Resource ID'
 
@@ -173,21 +174,32 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
             'height': height,
         }
 
-    def _get_exam_answer_import_prompt(self, resource_id_mode=False):
+    def _get_exam_answer_import_prompt_text(self, resource_id_mode=False):
         prompt_name = (
             _EXAM_ANSWER_IMPORT_RESOURCE_ID_PROMPT
             if resource_id_mode else _EXAM_ANSWER_IMPORT_PROMPT
         )
-        prompt = self.env['ai_prompts'].sudo().search([
+        prompts = self.env['ai_prompts'].sudo()
+        common_prompt = prompts.search([
+            ('prompt_name', '=', _EXAM_ANSWER_IMPORT_COMMON_PROMPT),
+        ], limit=1)
+        specific_prompt = prompts.search([
             ('prompt_name', '=', prompt_name),
         ], limit=1)
-        if not prompt or not prompt.enabled or not (prompt.prompt or '').strip():
-            raise UserError(_(
-                'The exam answer import prompt "%s" must exist, be enabled, and contain prompt text.'
-            ) % prompt_name)
-        return prompt
+        for prompt_name_to_check, prompt in (
+            (_EXAM_ANSWER_IMPORT_COMMON_PROMPT, common_prompt),
+            (prompt_name, specific_prompt),
+        ):
+            if not prompt or not prompt.enabled or not (prompt.prompt or '').strip():
+                raise UserError(_(
+                    'The exam answer import prompt "%s" must exist, be enabled, and contain prompt text.'
+                ) % prompt_name_to_check)
+        return '%s\n\n%s' % (
+            common_prompt.prompt.strip(),
+            specific_prompt.prompt.strip(),
+        )
 
-    def _detect_exam_answer_regions_by_resource_id(self, model, prompt, image):
+    def _detect_exam_answer_regions_by_resource_id(self, model, prompt_text, image):
         user_text = _(
             'Analyze this scanned student resource report. The image is exactly %(width)s by %(height)s pixels. '
             'Detect every visible student response and explicitly confirmed blank answer area, plus every '
@@ -201,7 +213,7 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
             {
                 'model': model.model_key,
                 'messages': [
-                    {'role': 'system', 'content': prompt.prompt},
+                    {'role': 'system', 'content': prompt_text},
                     {
                         'role': 'user',
                         'content': [
@@ -216,7 +228,10 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
             },
             request_type='exam_submission_answer_regions_by_resource_id',
             related_record=self,
-            prompt_names_used=[_EXAM_ANSWER_IMPORT_RESOURCE_ID_PROMPT],
+            prompt_names_used=[
+                _EXAM_ANSWER_IMPORT_COMMON_PROMPT,
+                _EXAM_ANSWER_IMPORT_RESOURCE_ID_PROMPT,
+            ],
         )
         raw_content = model._extract_message_content(result['response_json'])
         response = model._parse_router_response_json(raw_content)
@@ -254,7 +269,7 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
             return resource_id if resource_id > 0 else False
         return False
 
-    def _detect_exam_answer_regions(self, model, prompt, image):
+    def _detect_exam_answer_regions(self, model, prompt_text, image):
         user_text = _(
             'Analyze this student exam scan. The image is exactly %(width)s by %(height)s pixels. '
             'Detect every visible student response and explicitly confirmed blank answer area. '
@@ -269,7 +284,7 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
             {
                 'model': model.model_key,
                 'messages': [
-                    {'role': 'system', 'content': prompt.prompt},
+                    {'role': 'system', 'content': prompt_text},
                     {
                         'role': 'user',
                         'content': [
@@ -284,7 +299,10 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
             },
             request_type='exam_submission_answer_regions',
             related_record=self,
-            prompt_names_used=[_EXAM_ANSWER_IMPORT_PROMPT],
+            prompt_names_used=[
+                _EXAM_ANSWER_IMPORT_COMMON_PROMPT,
+                _EXAM_ANSWER_IMPORT_PROMPT,
+            ],
         )
         raw_content = model._extract_message_content(result['response_json'])
         response = model._parse_router_response_json(raw_content)
@@ -1151,7 +1169,7 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
         model = run.ai_model_id or self._get_exam_answer_import_model(
             resource=self.resource_id,
         )
-        prompt = self._get_exam_answer_import_prompt(resource_id_mode=True)
+        prompt_text = self._get_exam_answer_import_prompt_text(resource_id_mode=True)
         self.invalidate_recordset(['answer'])
         if self._get_exam_answer_import_fingerprint() != run.fingerprint:
             run._write_progress({
@@ -1192,7 +1210,7 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
             try:
                 image = self._prepare_exam_answer_image(image_tag)
                 response, raw_content, call_result = (
-                    self._detect_exam_answer_regions_by_resource_id(model, prompt, image)
+                    self._detect_exam_answer_regions_by_resource_id(model, prompt_text, image)
                 )
             except Exception as error:
                 _logger.exception(
@@ -1377,7 +1395,7 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
             raise UserError(_('The completed exam import for this submission is no longer available.'))
 
         model = run.ai_model_id or self._get_exam_answer_import_model(importer)
-        prompt = self._get_exam_answer_import_prompt()
+        prompt_text = self._get_exam_answer_import_prompt_text()
         self.invalidate_recordset(['answer'])
         if self._get_exam_answer_import_fingerprint() != run.fingerprint:
             run._write_progress({
@@ -1445,7 +1463,7 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
 
             try:
                 response, raw_content, call_result = self._detect_exam_answer_regions(
-                    model, prompt, image,
+                    model, prompt_text, image,
                 )
             except Exception as error:
                 _logger.exception(
