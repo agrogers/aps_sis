@@ -1744,13 +1744,25 @@ class APSResource(models.Model):
         # A quiz is any resource whose type has assessment=True.
         # Pre-fetch task data for the current student in a single query.
         student = self.env.user.partner_id
+
+        def _has_student_visible_question(resource):
+            return resource.has_question not in ('no', 'hidden')
+
         quiz_resource_ids = set()
         for res in all_resources:
             for child in res.child_ids:
-                if child.type_id and child.type_id.assessment:
+                if (
+                    child.type_id
+                    and child.type_id.assessment
+                    and _has_student_visible_question(child)
+                ):
                     quiz_resource_ids.add(child.id)
             for sup in res.supporting_resource_ids:
-                if sup.type_id and sup.type_id.assessment:
+                if (
+                    sup.type_id
+                    and sup.type_id.assessment
+                    and _has_student_visible_question(sup)
+                ):
                     quiz_resource_ids.add(sup.id)
 
         chapter_tags_by_section = {}
@@ -1770,6 +1782,7 @@ class APSResource(models.Model):
         if chapter_tag_ids and chapter_subjects:
             tagged_assessments = self.search([
                 ('type_id.assessment', '=', True),
+                ('has_question', 'not in', ['no', 'hidden']),
                 ('tag_ids', 'in', list(chapter_tag_ids)),
                 ('subjects', 'in', chapter_subjects.ids),
             ])
@@ -1860,7 +1873,12 @@ class APSResource(models.Model):
             seen_quiz_ids = set()
             # Child resources that are quizzes
             for child in res.child_ids:
-                if child.type_id and child.type_id.assessment and child.id not in seen_quiz_ids:
+                if (
+                    child.type_id
+                    and child.type_id.assessment
+                    and _has_student_visible_question(child)
+                    and child.id not in seen_quiz_ids
+                ):
                     seen_quiz_ids.add(child.id)
                     task = task_map.get(child.id)
                     quizzes.append({
@@ -1879,7 +1897,12 @@ class APSResource(models.Model):
                     })
             # Supporting resources that are quizzes
             for sup in res.supporting_resource_ids:
-                if sup.type_id and sup.type_id.assessment and sup.id not in seen_quiz_ids:
+                if (
+                    sup.type_id
+                    and sup.type_id.assessment
+                    and _has_student_visible_question(sup)
+                    and sup.id not in seen_quiz_ids
+                ):
                     seen_quiz_ids.add(sup.id)
                     task = task_map.get(sup.id)
                     quizzes.append({

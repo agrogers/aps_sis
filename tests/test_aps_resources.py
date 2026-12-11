@@ -436,6 +436,16 @@ class TestAPSResource(TransactionCase):
             ])],
         })
 
+    def _create_course_explorer_manager(self):
+        partner = self.env['res.partner'].create({
+            'name': 'Course Explorer Manager',
+        })
+        return self._create_course_explorer_user(
+            partner,
+            'aps_sis.group_aps_manager',
+            'course_explorer_manager',
+        )
+
     def _create_linked_resources_from_headings(self, resource, source_field):
         wizard = self.env['aps.create.linked.resources'].create({
             'resource_id': resource.id,
@@ -1161,6 +1171,7 @@ class TestAPSResource(TransactionCase):
             {
                 'name': 'Linked Quiz',
                 'type_id': quiz_type.id,
+                'has_question': 'yes',
                 'url': 'action:42?quiz_id=123&quiz_token=token',
                 'marks': 25,
                 'show_in_hierarchy': True,
@@ -1171,6 +1182,7 @@ class TestAPSResource(TransactionCase):
             {
                 'name': 'Malformed Quiz Link',
                 'type_id': quiz_type.id,
+                'has_question': 'yes',
                 'url': 'action:42?quiz_id=invalid',
                 'show_in_hierarchy': True,
                 'subjects': [(6, 0, [subject.id])],
@@ -1180,6 +1192,7 @@ class TestAPSResource(TransactionCase):
             {
                 'name': 'Other Assessment Type',
                 'type_id': other_type.id,
+                'has_question': 'yes',
                 'url': 'action:42?quiz_id=456',
                 'show_in_hierarchy': True,
                 'subjects': [(6, 0, [subject.id])],
@@ -1188,7 +1201,9 @@ class TestAPSResource(TransactionCase):
             },
         ])
 
-        result = self.env['aps.resources'].get_course_explorer_data(subject.id)
+        result = self.env['aps.resources'].with_user(
+            self._create_course_explorer_manager()
+        ).get_course_explorer_data(subject.id)
         section = next(
             section for section in result['contentSections']
             if section['id'] == parent.id
@@ -1199,6 +1214,119 @@ class TestAPSResource(TransactionCase):
         self.assertEqual(quizzes[quiz_resources[0].id]['outOfMarks'], 25)
         self.assertFalse(quizzes[quiz_resources[1].id]['quizId'])
         self.assertFalse(quizzes[quiz_resources[2].id]['quizId'])
+
+    def test_course_explorer_questions_exclude_hidden_and_no_resources(self):
+        category = self.env['aps.subject.category'].create({
+            'name': 'Visible Assessment Category',
+        })
+        subject = self.env['aps.subject'].create({
+            'name': 'Visible Assessment Subject',
+            'category_id': category.id,
+        })
+        chapter_tag = self.env['aps.resource.tags'].create({
+            'name': 'Ch01',
+        })
+        section = self.env['aps.resources'].create({
+            'name': 'Visible Assessment Section',
+            'has_notes': 'yes',
+            'notes': '<p>Assessment section.</p>',
+            'show_in_hierarchy': True,
+            'subjects': [(6, 0, [subject.id])],
+            'tag_ids': [(6, 0, [chapter_tag.id])],
+        })
+        assessment_type = self.env['aps.resource.types'].create({
+            'name': 'Visible Assessment',
+            'assessment': True,
+        })
+        child_assessments = self.env['aps.resources'].create([
+            {
+                'name': 'Visible Child Question',
+                'type_id': assessment_type.id,
+                'has_question': 'yes',
+                'subjects': [(6, 0, [subject.id])],
+                'parent_ids': [(4, section.id)],
+            },
+            {
+                'name': 'Hidden Child Question',
+                'type_id': assessment_type.id,
+                'has_question': 'hidden',
+                'subjects': [(6, 0, [subject.id])],
+                'parent_ids': [(4, section.id)],
+            },
+            {
+                'name': 'No Question Child',
+                'type_id': assessment_type.id,
+                'has_question': 'no',
+                'subjects': [(6, 0, [subject.id])],
+                'parent_ids': [(4, section.id)],
+            },
+            {
+                'name': 'Parent Question Child',
+                'type_id': assessment_type.id,
+                'has_question': 'use_parent',
+                'subjects': [(6, 0, [subject.id])],
+                'parent_ids': [(4, section.id)],
+            },
+        ])
+        supporting_assessments = self.env['aps.resources'].create([
+            {
+                'name': 'Visible Supporting Question',
+                'type_id': assessment_type.id,
+                'has_question': 'yes',
+            },
+            {
+                'name': 'Hidden Supporting Question',
+                'type_id': assessment_type.id,
+                'has_question': 'hidden',
+            },
+            {
+                'name': 'No Question Supporting Resource',
+                'type_id': assessment_type.id,
+                'has_question': 'no',
+            },
+        ])
+        section.supporting_resource_ids = [(6, 0, supporting_assessments.ids)]
+        tagged_assessments = self.env['aps.resources'].create([
+            {
+                'name': 'Visible Tagged Question',
+                'type_id': assessment_type.id,
+                'has_question': 'yes',
+                'subjects': [(6, 0, [subject.id])],
+                'tag_ids': [(6, 0, [chapter_tag.id])],
+            },
+            {
+                'name': 'Hidden Tagged Question',
+                'type_id': assessment_type.id,
+                'has_question': 'hidden',
+                'subjects': [(6, 0, [subject.id])],
+                'tag_ids': [(6, 0, [chapter_tag.id])],
+            },
+            {
+                'name': 'No Question Tagged Resource',
+                'type_id': assessment_type.id,
+                'has_question': 'no',
+                'subjects': [(6, 0, [subject.id])],
+                'tag_ids': [(6, 0, [chapter_tag.id])],
+            },
+        ])
+
+        result = self.env['aps.resources'].with_user(
+            self._create_course_explorer_manager()
+        ).get_course_explorer_data(subject.id)
+        content_section = next(
+            item for item in result['contentSections']
+            if item['id'] == section.id
+        )
+
+        self.assertCountEqual(
+            [question['id'] for question in content_section['quizzes']],
+            [
+                child_assessments[0].id,
+                child_assessments[3].id,
+                supporting_assessments[0].id,
+                tagged_assessments[0].id,
+            ],
+        )
 
     def _create_course_explorer_score_fixture(
         self,
@@ -1355,6 +1483,7 @@ class TestAPSResource(TransactionCase):
                 'name': 'Matching Chapter Assessment',
                 'description': 'Exercise for chapter one.',
                 'type_id': assessment_type.id,
+                'has_question': 'yes',
                 'subjects': [(6, 0, [subject.id])],
                 'tag_ids': [(6, 0, [chapter_tag.id])],
             },
@@ -1390,7 +1519,9 @@ class TestAPSResource(TransactionCase):
             },
         ])
 
-        result = self.env['aps.resources'].get_course_explorer_data(subject.id)
+        result = self.env['aps.resources'].with_user(
+            self._create_course_explorer_manager()
+        ).get_course_explorer_data(subject.id)
         section = next(
             section for section in result['contentSections']
             if section['id'] == chapter.id
@@ -1538,6 +1669,7 @@ class TestAPSResource(TransactionCase):
         question = self.env['aps.resources'].create({
             'name': 'Q2a.i',
             'type_id': question_type.id,
+            'has_question': 'yes',
             'show_in_hierarchy': True,
             'parent_ids': [(6, 0, [section.id])],
             'primary_parent_id': section.id,
@@ -1545,6 +1677,7 @@ class TestAPSResource(TransactionCase):
         other_question = self.env['aps.resources'].create({
             'name': 'Practice question',
             'type_id': other_question_type.id,
+            'has_question': 'yes',
             'show_in_hierarchy': True,
             'parent_ids': [(6, 0, [section.id])],
             'primary_parent_id': section.id,
@@ -1559,12 +1692,15 @@ class TestAPSResource(TransactionCase):
         question_without_paper = self.env['aps.resources'].create({
             'name': 'Q1b',
             'type_id': question_type.id,
+            'has_question': 'yes',
             'show_in_hierarchy': True,
             'parent_ids': [(6, 0, [fallback_section.id])],
             'primary_parent_id': fallback_section.id,
         })
 
-        result = self.env['aps.resources'].get_course_explorer_data()
+        result = self.env['aps.resources'].with_user(
+            self._create_course_explorer_manager()
+        ).get_course_explorer_data()
         sections = {section['id']: section for section in result['contentSections']}
         assessments = {
             item['id']: item
