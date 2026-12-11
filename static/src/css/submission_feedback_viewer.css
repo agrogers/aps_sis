@@ -57,14 +57,18 @@
 .aps-ai-model-answer-floating {
     position: fixed;
     z-index: 1100;
+    left: calc(100vw - min(50vw, 48rem) - 1rem);
     top: 5rem;
-    right: 1rem;
+    right: auto;
     display: flex;
     flex-direction: column;
     width: min(50vw, 48rem);
-    max-width: calc(100vw - 1rem);
+    min-width: min(20rem, 50vw, 48rem);
+    max-width: min(50vw, 48rem);
+    min-height: min(12rem, 80vh);
     max-height: 80vh;
     overflow: hidden;
+    resize: both;
     border: 1px solid var(--aps-feedback-panel-border);
     border-radius: 12px;
     background: var(--aps-feedback-panel-background);
@@ -76,6 +80,11 @@
     align-items: center;
     justify-content: space-between;
     flex: 0 0 auto;
+    align-self: stretch;
+    box-sizing: border-box;
+    width: calc(100% + 16px);
+    margin-right: -8px;
+    margin-left: -8px;
     padding: 0.75rem 1rem;
     border-bottom: 1px solid var(--aps-feedback-panel-border);
     background: var(--aps-feedback-title-background);
@@ -90,6 +99,7 @@
 }
 
 .aps-ai-model-answer-floating-body {
+    flex: 1 1 auto;
     min-height: 0;
     overflow: auto;
     padding: 1rem;
@@ -106,7 +116,11 @@
 
 @media (max-width: 767.98px) {
     .aps-ai-model-answer-floating {
+        left: 0.5rem;
         width: calc(100vw - 1rem);
+        min-width: min(20rem, calc(100vw - 1rem));
+        max-width: calc(100vw - 1rem);
+        min-height: min(12rem, 75vh);
         max-height: 75vh;
     }
 }

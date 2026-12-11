@@ -125,7 +125,7 @@ test("table-only feedback links work without showing targeted-feedback chips", (
     expect(answerRoot.querySelector('[data-chunk-id="c1"].is-active')).not.toBe(null);
 });
 
-test("model-answer button opens and closes the floating panel", () => {
+test("model-answer button toggles the floating panel", () => {
     const modelAnswer = "<p>The reference answer.</p>";
     const viewer = makeViewer("", [], {
         model_answer: modelAnswer,
@@ -139,6 +139,10 @@ test("model-answer button opens and closes the floating panel", () => {
     expect(viewer.canShowModelAnswer).toBe(true);
     viewer.onModelAnswerClick();
     expect(viewer.state.modelAnswerDialogOpen).toBe(true);
+    viewer.onModelAnswerClick();
+    expect(viewer.state.modelAnswerDialogOpen).toBe(false);
+    viewer.onModelAnswerClick();
+    expect(viewer.state.modelAnswerDialogOpen).toBe(true);
     viewer.onModelAnswerDialogClose();
     expect(viewer.state.modelAnswerDialogOpen).toBe(false);
 });
@@ -148,6 +152,7 @@ test("floating model-answer panel can be dragged mostly off-screen", () => {
     panel.dialogRef = {
         el: {
             getBoundingClientRect: () => ({ width: 500, height: 300 }),
+            style: { left: "", top: "", right: "" },
         },
     };
     panel.dragState = {
@@ -157,7 +162,6 @@ test("floating model-answer panel can be dragged mostly off-screen", () => {
         left: 50,
         top: 50,
     };
-    panel.state = { position: null };
 
     panel.onDragMove({
         pointerId: 1,
@@ -165,8 +169,45 @@ test("floating model-answer panel can be dragged mostly off-screen", () => {
         clientY: 20,
     });
 
-    expect(panel.state.position.left).toBe(-404);
-    expect(panel.state.position.top).toBe(70);
+    expect(panel.dialogRef.el.style.left).toBe("-404px");
+    expect(panel.dialogRef.el.style.top).toBe("70px");
+    expect(panel.dialogRef.el.style.right).toBe("auto");
+});
+
+test("floating model-answer panel remembers its size and position", () => {
+    const storageKey = "aps_sis.submission_feedback_viewer.model_answer_panel";
+    const previousLayout = window.localStorage.getItem(storageKey);
+    const panel = Object.create(SubmissionModelAnswerDialog.prototype);
+    const limits = panel._getPanelSizeLimits();
+    const width = Math.min(limits.maxWidth, Math.max(limits.minWidth, 420));
+    const height = Math.min(limits.maxHeight, Math.max(limits.minHeight, 360));
+    const layout = { left: 24, top: 24, width, height };
+    panel.dialogRef = {
+        el: {
+            getBoundingClientRect: () => layout,
+        },
+    };
+
+    try {
+        panel._saveLayout();
+        const savedLayout = JSON.parse(window.localStorage.getItem(storageKey));
+        expect(savedLayout.left).toBe(24);
+        expect(savedLayout.top).toBe(24);
+        expect(savedLayout.width).toBe(Math.round(width));
+        expect(savedLayout.height).toBe(Math.round(height));
+
+        const restoredLayout = panel._loadSavedLayout();
+        expect(restoredLayout.left).toBe(24);
+        expect(restoredLayout.top).toBe(24);
+        expect(restoredLayout.width).toBeLessThanOrEqual(limits.maxWidth);
+        expect(restoredLayout.height).toBeLessThanOrEqual(limits.maxHeight);
+    } finally {
+        if (previousLayout === null) {
+            window.localStorage.removeItem(storageKey);
+        } else {
+            window.localStorage.setItem(storageKey, previousLayout);
+        }
+    }
 });
 
 test("model-answer button respects student answer reveal restrictions", () => {

@@ -4,6 +4,7 @@ import {
     onMounted,
     onPatched,
     onWillStart,
+    onWillUnmount,
     onWillUpdateProps,
     useRef,
     useState,
@@ -14,6 +15,7 @@ import { escape } from "@web/core/utils/strings";
 import { standardFieldProps } from "@web/views/fields/standard_field_props";
 
 const HIDE_IMAGES_STORAGE_PREFIX = "aps_sis.submission_feedback_viewer.hide_images";
+const MODEL_ANSWER_PANEL_STORAGE_KEY = "aps_sis.submission_feedback_viewer.model_answer_panel";
 
 export class SubmissionModelAnswerDialog extends Component {
     static template = "aps_sis.SubmissionModelAnswerDialog";
@@ -26,19 +28,28 @@ export class SubmissionModelAnswerDialog extends Component {
         this.answerRef = useRef("answer");
         this.dialogRef = useRef("dialog");
         this.dragState = null;
-        this.state = useState({ position: null });
-        onMounted(() => this._renderMath());
+        this.resizeObserver = null;
+        this.layoutSaveFrame = null;
+        this.savedLayoutStyle = this._getSavedLayoutStyle();
+        onMounted(() => {
+            this._renderMath();
+            if (window.ResizeObserver) {
+                this.resizeObserver = new window.ResizeObserver(() => this._scheduleLayoutSave());
+                this.resizeObserver.observe(this.dialogRef.el);
+            }
+        });
+        onWillUnmount(() => {
+            this.resizeObserver?.disconnect();
+            if (this.layoutSaveFrame !== null) {
+                window.cancelAnimationFrame(this.layoutSaveFrame);
+                this.layoutSaveFrame = null;
+            }
+            this._saveLayout();
+        });
     }
 
     get modelAnswerMarkup() {
         return markup(this.props.modelAnswer);
-    }
-
-    get positionStyle() {
-        const position = this.state.position;
-        return position
-            ? `left: ${position.left}px; top: ${position.top}px; right: auto;`
-            : "";
     }
 
     onDragStart(ev) {
@@ -69,10 +80,9 @@ export class SubmissionModelAnswerDialog extends Component {
         const maxTop = Math.max(0, window.innerHeight - visibleHeaderHeight);
         const left = this.dragState.left + ev.clientX - this.dragState.startX;
         const top = this.dragState.top + ev.clientY - this.dragState.startY;
-        this.state.position = {
-            left: Math.min(maxLeft, Math.max(minLeft, left)),
-            top: Math.min(maxTop, Math.max(0, top)),
-        };
+        this.dialogRef.el.style.left = `${Math.min(maxLeft, Math.max(minLeft, left))}px`;
+        this.dialogRef.el.style.top = `${Math.min(maxTop, Math.max(0, top))}px`;
+        this.dialogRef.el.style.right = "auto";
     }
 
     onDragEnd(ev) {
@@ -83,10 +93,91 @@ export class SubmissionModelAnswerDialog extends Component {
             ev.currentTarget.releasePointerCapture(ev.pointerId);
         }
         this.dragState = null;
+        this._saveLayout();
     }
 
     onClose() {
         this.props.onClose();
+    }
+
+    _getPanelSizeLimits() {
+        const isNarrowScreen = window.matchMedia("(max-width: 767.98px)").matches;
+        const maxWidth = isNarrowScreen
+            ? Math.max(1, window.innerWidth - 16)
+            : Math.min(window.innerWidth / 2, 48 * 16);
+        const maxHeight = Math.max(1, window.innerHeight * (isNarrowScreen ? 0.75 : 0.8));
+        return {
+            minWidth: Math.min(320, maxWidth),
+            maxWidth,
+            minHeight: Math.min(192, maxHeight),
+            maxHeight,
+        };
+    }
+
+    _loadSavedLayout() {
+        try {
+            const layout = JSON.parse(window.localStorage.getItem(MODEL_ANSWER_PANEL_STORAGE_KEY) || "null");
+            if (
+                !layout
+                || ![layout.left, layout.top, layout.width, layout.height]
+                    .every((value) => typeof value === "number" && Number.isFinite(value))
+            ) {
+                return null;
+            }
+            const limits = this._getPanelSizeLimits();
+            const width = Math.min(limits.maxWidth, Math.max(limits.minWidth, layout.width));
+            const height = Math.min(limits.maxHeight, Math.max(limits.minHeight, layout.height));
+            const visibleWidth = Math.min(96, width);
+            const maxLeft = Math.max(0, window.innerWidth - visibleWidth);
+            const maxTop = Math.max(0, window.innerHeight - Math.min(56, height));
+            return {
+                left: Math.min(maxLeft, Math.max(visibleWidth - width, layout.left)),
+                top: Math.min(maxTop, Math.max(0, layout.top)),
+                width,
+                height,
+            };
+        } catch {
+            return null;
+        }
+    }
+
+    _getSavedLayoutStyle() {
+        const layout = this._loadSavedLayout();
+        if (!layout) {
+            return "";
+        }
+        return (
+            `left: ${layout.left}px; top: ${layout.top}px; right: auto; `
+            + `width: ${layout.width}px; height: ${layout.height}px;`
+        );
+    }
+
+    _scheduleLayoutSave() {
+        if (this.layoutSaveFrame !== null) {
+            return;
+        }
+        this.layoutSaveFrame = window.requestAnimationFrame(() => {
+            this.layoutSaveFrame = null;
+            this._saveLayout();
+        });
+    }
+
+    _saveLayout() {
+        const panel = this.dialogRef.el;
+        if (!panel) {
+            return;
+        }
+        const rect = panel.getBoundingClientRect();
+        try {
+            window.localStorage.setItem(MODEL_ANSWER_PANEL_STORAGE_KEY, JSON.stringify({
+                left: Math.round(rect.left),
+                top: Math.round(rect.top),
+                width: Math.round(rect.width),
+                height: Math.round(rect.height),
+            }));
+        } catch {
+            // Keep the panel usable when browser storage is unavailable.
+        }
     }
 
     _renderMath() {
@@ -610,7 +701,7 @@ export class SubmissionFeedbackViewer extends Component {
     }
 
     onModelAnswerClick() {
-        this.state.modelAnswerDialogOpen = true;
+        this.state.modelAnswerDialogOpen = !this.state.modelAnswerDialogOpen;
     }
 
     onModelAnswerDialogClose() {

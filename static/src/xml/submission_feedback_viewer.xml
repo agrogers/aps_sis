@@ -5,7 +5,7 @@
              role="dialog"
              aria-modal="false"
              aria-label="Model Answer"
-             t-att-style="positionStyle"
+             t-att-style="savedLayoutStyle"
              t-ref="dialog">
             <div class="aps-ai-model-answer-floating-header"
                  t-on-pointerdown="onDragStart"
