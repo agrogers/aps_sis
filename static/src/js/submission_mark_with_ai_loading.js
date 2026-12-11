@@ -47,12 +47,14 @@ function restoreButtonState(state) {
 patch(FormController.prototype, {
     async beforeExecuteActionButton(clickParams) {
         const isMarkWithAI = clickParams?.type === "object" && clickParams?.name === "action_start_mark_with_ai";
+        const isSubmitAndMark = clickParams?.type === "object"
+            && clickParams?.name === "action_submit_and_mark_with_ai";
         const isTestMark = clickParams?.type === "object" && clickParams?.name === "action_ai_test_mark";
         const isExamPaperAnalysis = clickParams?.type === "object" && (
             clickParams?.name === "action_analyse_pages_with_ai"
         );
 
-        if (!isMarkWithAI && !isTestMark && !isExamPaperAnalysis) {
+        if (!isMarkWithAI && !isSubmitAndMark && !isTestMark && !isExamPaperAnalysis) {
             return super.beforeExecuteActionButton(...arguments);
         }
 
@@ -61,13 +63,9 @@ patch(FormController.prototype, {
             return false;
         }
 
-        const buttonEl = isTestMark
-            ? document.activeElement?.closest?.("button[name='action_ai_test_mark']") || null
-            : isExamPaperAnalysis
-                ? document.activeElement?.closest?.(
-                    `button[name='${clickParams.name}']`
-                ) || null
-            : getMarkWithAIButton();
+        const buttonEl = isMarkWithAI
+            ? getMarkWithAIButton()
+            : document.activeElement?.closest?.(`button[name='${clickParams.name}']`) || null;
         const originalHtml = buttonEl?.innerHTML;
         const originalDisabled = buttonEl?.disabled;
         const buttonState = { buttonEl, originalHtml, originalDisabled };
@@ -113,6 +111,7 @@ patch(FormController.prototype, {
                             });
                         }
                     },
+                    autoClose: isSubmitAndMark,
                 });
             }
             return false;

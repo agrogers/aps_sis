@@ -70,6 +70,13 @@ class APSResourceSubmissionOverrides(models.Model):
         old_faculty_map = {rec.id: set(rec.review_requested_by.ids) for rec in self}
 
         result = super().write(vals)
+        if not self.env.context.get('_skip_learning_asset_image_sync'):
+            html_fields = {
+                field_name for field_name in vals
+                if field_name in self._fields and self._fields[field_name].type == 'html'
+            }
+            if html_fields:
+                self.env['aps.learning.asset']._sync_html_image_assets(self, html_fields)
 
         if student_submissions:
             super(APSResourceSubmissionOverrides, student_submissions).write({
@@ -173,6 +180,15 @@ class APSResourceSubmissionOverrides(models.Model):
                     vals['out_of_marks'] = resource.marks
 
         submissions = super().create(vals_list)
+        if not self.env.context.get('_skip_learning_asset_image_sync'):
+            html_fields = [
+                field_name for field_name, field in self._fields.items()
+                if field.type == 'html' and not field.related
+            ]
+            self.env['aps.learning.asset']._sync_html_image_assets(
+                submissions,
+                html_fields,
+            )
         # Update task states for newly created submissions
         tasks = submissions.mapped('task_id')
         if tasks:

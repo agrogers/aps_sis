@@ -7,7 +7,7 @@ from html import escape
 
 from markupsafe import Markup
 from odoo import _, api, fields, models
-from odoo.exceptions import UserError
+from odoo.exceptions import AccessError, UserError
 from odoo.tools import html2plaintext
 
 
@@ -1988,10 +1988,8 @@ class APSResourceSubmissionAIFeedback(models.Model):
         # Delegated to the shared implementation in aps.ai.feedback.storage.mixin.
         return super()._build_ai_failure_notification(error_text)
 
-    def action_start_mark_with_ai(self):
+    def _start_marking_with_ai(self):
         self.ensure_one()
-        self._validate_ai_marking_request()
-
         pending_images = self._get_pending_submission_ocr_image_matches(self.answer)
         if self._submission_ocr_is_enabled() and pending_images:
             fingerprint = self._get_submission_ocr_fingerprint()
@@ -2028,3 +2026,27 @@ class APSResourceSubmissionAIFeedback(models.Model):
             _('AI Marking Started'),
             _('AI marking is running in the background. You can close the progress dialog at any time.'),
         )
+
+    def action_start_mark_with_ai(self):
+        self.ensure_one()
+        self._validate_ai_marking_request()
+        return self._start_marking_with_ai()
+
+    def action_submit_and_mark_with_ai(self):
+        self.ensure_one()
+        user = self.env.user
+        if (
+            not user.has_group('aps_sis.group_aps_student')
+            or not user.partner_id.is_student
+            or self.student_id != user.partner_id
+        ):
+            raise AccessError(_('Only the assigned student can submit and request AI marking.'))
+        if self.state != 'assigned':
+            raise UserError(_('Only assigned submissions can be submitted and marked.'))
+        if not self.ai_action or self.ai_action == 'none':
+            raise UserError(_('AI marking is not enabled for this submission.'))
+        if self.is_exam_condition_active:
+            raise UserError(_('AI marking is not available during exam conditions.'))
+
+        self.action_mark_submitted()
+        return self._start_marking_with_ai()

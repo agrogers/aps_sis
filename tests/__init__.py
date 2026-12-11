@@ -24,6 +24,7 @@ from . import test_exam_paper_import
 from . import test_question_templates
 from . import test_aps_student_matrix
 from . import test_submission_ocr
+from . import test_submission_submit_mark
 from . import test_exam_submission_answer_import
 from . import test_exam_submission_answer_prompt_upgrade
 from . import test_freeform_assessment

@@ -194,6 +194,20 @@ class APSResource(models.Model):
                 if children:
                     children._compute_display_name()
 
+        if not self.env.context.get('_skip_learning_asset_image_sync'):
+            html_fields = {
+                field_name for field_name in vals
+                if field_name in self._fields and self._fields[field_name].type == 'html'
+            }
+            if {'has_notes', 'primary_parent_id', 'name'} & set(vals):
+                html_fields.add('notes')
+            if {'has_question', 'primary_parent_id', 'name'} & set(vals):
+                html_fields.add('question')
+            if {'has_answer', 'primary_parent_id', 'name'} & set(vals):
+                html_fields.add('answer')
+            if html_fields:
+                self.env['aps.learning.asset']._sync_html_image_assets(self, html_fields)
+
         """Update records and invalidate child caches if notes changed."""
         if 'notes' in vals or 'has_notes' in vals:
             self._update_child_notes()
@@ -301,6 +315,12 @@ class APSResource(models.Model):
         records._sync_notes_from_parent()
         records._sync_questions_from_parent()
         records._sync_answers_from_parent()
+        if not self.env.context.get('_skip_learning_asset_image_sync'):
+            html_fields = [
+                field_name for field_name, field in self._fields.items()
+                if field.type == 'html' and not field.related
+            ]
+            self.env['aps.learning.asset']._sync_html_image_assets(records, html_fields)
         if not self.env.context.get('_skip_past_paper_tag_sync'):
             parents = records.mapped('parent_ids') | records.filtered('child_ids')
             parents._sync_past_paper_question_parent_tags()

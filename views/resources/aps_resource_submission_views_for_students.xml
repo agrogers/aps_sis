@@ -78,6 +78,7 @@
             <form create="false" delete="false">
                <header>
                     <field name="has_ai_feedback" invisible="1"/>
+                    <field name="ai_action" invisible="1"/>
                     <field name="permit_resubmission" invisible="1"/>
                     <field name="due_status" invisible="1"/>
                     <field name="is_exam_condition_active" invisible="1"/>
@@ -100,6 +101,12 @@
                     <button name="action_mark_reviewed" string="Reviewed" invisible="not is_current_user_faculty or is_current_user_reviewed" type="object" class="btn-secondary"/>
                     <button name="action_mark_unsubmitted" string="Unsubmit" type="object" class="btn-secondary" invisible="state != 'submitted' or (due_status == 'locked' and not is_current_user_faculty)"/>
                     <button name="action_mark_submitted" string="Submit" type="object" class="btn-primary" invisible="state != 'assigned' or (due_status == 'locked' and not is_current_user_faculty)"/>
+                    <button name="action_submit_and_mark_with_ai"
+                            string="Submit and Mark"
+                            type="object"
+                            class="btn-primary"
+                            groups="aps_sis.group_aps_student"
+                            invisible="state != 'assigned' or not ai_action or ai_action == 'none' or is_exam_condition_active or (due_status == 'locked' and not is_current_user_faculty)"/>
                     <button name="action_mark_submitted_next" string="Submit&gt;" type="object" class="btn-primary" invisible="state != 'assigned' or not is_current_user_faculty" context="{'generic_form_action': True, 'move_to_next_record': True, 'preserve_form_res_ids': True, 'success_toast_title': 'Done', 'success_toast_message': 'Processed 1 submission(s).', 'success_toast_type': 'success'}"/>
                     <button name="action_resubmit" string="Resubmit" type="object" class="btn-secondary" invisible="state in ['assigned'] or not permit_resubmission or is_exam_condition_active or (due_status == 'locked' and not is_current_user_faculty)"/>
                     <button name="action_mark_complete" string="Mark Complete" type="object" class="btn-primary" invisible="state not in ['assigned'] or not is_current_user_faculty"/>
