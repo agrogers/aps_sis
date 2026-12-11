@@ -174,6 +174,16 @@ test("floating model-answer panel can be dragged mostly off-screen", () => {
     expect(panel.dialogRef.el.style.right).toBe("auto");
 });
 
+test("floating model-answer panel can resize to 75% of a desktop viewport", () => {
+    const panel = Object.create(SubmissionModelAnswerDialog.prototype);
+    const limits = panel._getPanelSizeLimits();
+    const isNarrowScreen = window.matchMedia("(max-width: 767.98px)").matches;
+
+    expect(limits.maxWidth).toBe(
+        isNarrowScreen ? window.innerWidth - 16 : window.innerWidth * 0.75
+    );
+});
+
 test("floating model-answer panel remembers its size and position", () => {
     const storageKey = "aps_sis.submission_feedback_viewer.model_answer_panel";
     const previousLayout = window.localStorage.getItem(storageKey);

@@ -104,7 +104,7 @@ export class SubmissionModelAnswerDialog extends Component {
         const isNarrowScreen = window.matchMedia("(max-width: 767.98px)").matches;
         const maxWidth = isNarrowScreen
             ? Math.max(1, window.innerWidth - 16)
-            : Math.min(window.innerWidth / 2, 48 * 16);
+            : window.innerWidth * 0.75;
         const maxHeight = Math.max(1, window.innerHeight * (isNarrowScreen ? 0.75 : 0.8));
         return {
             minWidth: Math.min(320, maxWidth),
