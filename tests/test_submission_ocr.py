@@ -1,7 +1,20 @@
+import importlib.util
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from odoo.exceptions import UserError
 from odoo.tests.common import TransactionCase
+
+
+MODULE_DIR = Path(__file__).resolve().parents[1]
+
+
+def load_ocr_tag_migration():
+    path = MODULE_DIR / 'migrations' / '18.0.1.0.87' / 'post-migration.py'
+    spec = importlib.util.spec_from_file_location('aps_sis_ocr_tag_migration', path)
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    return migration
 
 
 class TestSubmissionOcr(TransactionCase):
@@ -26,9 +39,22 @@ class TestSubmissionOcr(TransactionCase):
             'task_id': task.id,
         })
 
+    def test_migration_renames_existing_primary_ocr_tag(self):
+        tag = self.env['aps.resource.tags'].create({
+            'name': 'OCR Required Primary',
+        })
+        self.resource.write({'tag_ids': [(4, tag.id)]})
+        self.env.flush_all()
+
+        load_ocr_tag_migration().migrate(self.env.cr, '18.0.1.0.86')
+
+        tag.invalidate_recordset(['name'])
+        self.assertEqual(tag.name, 'OCR Required Visible')
+        self.assertIn(tag, self.resource.tag_ids)
+
     def test_targeted_feedback_write_adds_primary_ocr_tag_and_preserves_existing_tags(self):
         primary_tag = self.env['aps.resource.tags'].create({
-            'name': 'OCR Required Primary',
+            'name': 'OCR Required Visible',
         })
         existing_tag = self.env['aps.resource.tags'].create({
             'name': 'Existing Resource Tag',
@@ -42,13 +68,13 @@ class TestSubmissionOcr(TransactionCase):
 
     def test_targeted_feedback_onchange_updates_tags_immediately(self):
         primary_tag = self.env['aps.resource.tags'].create({
-            'name': 'OCR Required Primary',
+            'name': 'OCR Required Visible',
         })
         resource = self.env['aps.resources'].new({'ai_targeted_feedback': True})
 
         resource._onchange_ai_targeted_feedback_add_ocr_tag()
 
-        self.assertIn('OCR Required Primary', resource.tag_ids.mapped('name'))
+        self.assertIn('OCR Required Visible', resource.tag_ids.mapped('name'))
 
     def test_targeted_feedback_create_adds_missing_primary_ocr_tag(self):
         resource = self.env['aps.resources'].create({
@@ -57,7 +83,7 @@ class TestSubmissionOcr(TransactionCase):
         })
 
         primary_tag = self.env['aps.resource.tags'].search([
-            ('name', '=ilike', 'OCR Required Primary'),
+            ('name', '=ilike', 'OCR Required Visible'),
         ], limit=1)
         self.assertTrue(primary_tag)
         self.assertIn(primary_tag, resource.tag_ids)
@@ -82,9 +108,68 @@ class TestSubmissionOcr(TransactionCase):
         self.assertEqual(run.processor_key, 'submission_ocr')
         self.assertEqual(run.state, 'queued')
 
+    def test_submission_ocr_uses_standard_model_when_resource_selects_batch_only_model(self):
+        provider = self.env['aps.ai.provider'].create({
+            'name': 'Submission OCR model provider',
+            'api_base_url': 'https://example.invalid',
+            'enabled': True,
+        })
+        standard_model = self.env['aps.ai.model'].create({
+            'name': 'Standard OCR model',
+            'model_key': 'test/standard-ocr',
+            'provider_id': provider.id,
+            'enabled': True,
+            'supports_vision': True,
+            'supports_ocr': True,
+        })
+        batch_model = self.env['aps.ai.model'].create({
+            'name': 'Batch-only OCR model',
+            'model_key': 'test/batch-ocr:batch',
+            'provider_id': provider.id,
+            'enabled': True,
+            'supports_vision': True,
+            'supports_ocr': True,
+            'supports_batch': True,
+        })
+        self.resource.write({'ai_model_id': batch_model.id})
+
+        for field_name in ('ai_model_id', 'ai_model_ids'):
+            domain = self.env['aps.resources']._fields[field_name].domain
+            selectable_models = self.env['aps.ai.model'].search(domain)
+            self.assertIn(standard_model, selectable_models)
+            self.assertNotIn(batch_model, selectable_models)
+
+        with (
+            patch.object(
+                type(self.submission),
+                '_get_submission_image_bytes',
+                return_value=(b'image-bytes', 'image/png'),
+            ),
+            patch.object(
+                type(batch_model),
+                '_execute_logged_router_call',
+                autospec=True,
+                return_value={'response_json': {}},
+            ) as execute_call,
+            patch.object(
+                type(batch_model),
+                '_extract_message_content',
+                autospec=True,
+                return_value='Transcribed answer.',
+            ),
+        ):
+            result = self.submission._ocr_ai_answer_images(
+                ['<img src="/web/image/123/answer.png">'],
+                model_id=batch_model.id,
+            )
+
+        self.assertEqual(result, 'Transcribed answer.')
+        self.assertEqual(execute_call.call_args.args[0], standard_model)
+        self.assertEqual(execute_call.call_args.args[1]['model'], standard_model.model_key)
+
     def test_mark_with_ai_queues_ocr_for_an_existing_tagged_image_answer(self):
         primary_tag = self.env['aps.resource.tags'].create({
-            'name': 'OCR Required Primary',
+            'name': 'OCR Required Visible',
         })
         self.resource.write({
             'ai_action': 'mark_submission',
@@ -199,7 +284,7 @@ class TestSubmissionOcr(TransactionCase):
 
     def test_primary_ocr_inserts_visible_text_at_top_and_tracks_new_images(self):
         primary_tag = self.env['aps.resource.tags'].create({
-            'name': 'OCR Required Primary',
+            'name': 'OCR Required Visible',
         })
         self.resource.write({'tag_ids': [(6, 0, [primary_tag.id])]})
         first_image = '<p><img src="/web/image/123/first.png"></p>'
@@ -270,7 +355,7 @@ class TestSubmissionOcr(TransactionCase):
 
     def test_primary_ocr_marking_context_uses_text_without_images(self):
         primary_tag = self.env['aps.resource.tags'].create({
-            'name': 'OCR Required Primary',
+            'name': 'OCR Required Visible',
         })
         self.resource.write({'tag_ids': [(6, 0, [primary_tag.id])]})
         image = '<p><img src="/web/image/123/answer.png"></p>'
@@ -320,7 +405,7 @@ class TestSubmissionOcr(TransactionCase):
 
     def test_primary_ocr_completion_dm_points_to_top_of_answer(self):
         primary_tag = self.env['aps.resource.tags'].create({
-            'name': 'OCR Required Primary',
+            'name': 'OCR Required Visible',
         })
         self.resource.write({'tag_ids': [(6, 0, [primary_tag.id])]})
         channel = MagicMock()

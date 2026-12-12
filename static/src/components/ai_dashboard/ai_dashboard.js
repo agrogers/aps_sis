@@ -29,7 +29,7 @@ export class AIDashboard extends Component {
             summary: {},
             modelUsage: { labels: [], counts: [], costs: [] },
             modelCost: { labels: [], costs: [] },
-            dailyTrend: { labels: [], counts: [], costs: [] },
+            dailyTrend: { labels: [], counts: [], costs: [], batch_counts: [], batch_costs: [] },
             modelStats: [],
         });
 
@@ -49,7 +49,13 @@ export class AIDashboard extends Component {
         this.state.summary = data.summary || {};
         this.state.modelUsage = data.model_usage || { labels: [], counts: [], costs: [] };
         this.state.modelCost = data.model_cost || { labels: [], costs: [] };
-        this.state.dailyTrend = data.daily_trend || { labels: [], counts: [], costs: [] };
+        this.state.dailyTrend = data.daily_trend || {
+            labels: [],
+            counts: [],
+            costs: [],
+            batch_counts: [],
+            batch_costs: [],
+        };
         this.state.modelStats = data.model_stats || [];
         this.state.loading = false;
         this.destroyCharts();
@@ -194,6 +200,24 @@ export class AIDashboard extends Component {
                         data: this.state.dailyTrend.costs,
                         borderColor: "rgba(245, 158, 11, 1)",
                         backgroundColor: "rgba(245, 158, 11, 0.15)",
+                        tension: 0.3,
+                        yAxisID: "y1",
+                    },
+                    {
+                        label: "Batch Queries",
+                        data: this.state.dailyTrend.batch_counts,
+                        borderColor: "rgba(124, 58, 237, 1)",
+                        backgroundColor: "rgba(124, 58, 237, 0.15)",
+                        borderDash: [6, 4],
+                        tension: 0.3,
+                        yAxisID: "y",
+                    },
+                    {
+                        label: "Batch Cost",
+                        data: this.state.dailyTrend.batch_costs,
+                        borderColor: "rgba(220, 38, 38, 1)",
+                        backgroundColor: "rgba(220, 38, 38, 0.15)",
+                        borderDash: [6, 4],
                         tension: 0.3,
                         yAxisID: "y1",
                     },

@@ -58,17 +58,17 @@ class APSExamPaperImport(models.Model):
     parser_version = fields.Char(default='1.0', readonly=True)
     ai_model_id = fields.Many2one(
         'aps.ai.model', string='Vision Analysis Model',
-        domain="[('enabled', '=', True), ('provider_id.enabled', '=', True), ('supports_vision', '=', True)]",
+        domain="[('enabled', '=', True), ('provider_id.enabled', '=', True), ('supports_vision', '=', True), ('model_key', 'not ilike', '%:batch')]",
         help='Vision-capable model used to detect question regions. It must return JSON only.',
     )
     single_page_ai_model_id = fields.Many2one(
         'aps.ai.model', string='Individual Page Vision Model',
-        domain="[('enabled', '=', True), ('provider_id.enabled', '=', True), ('supports_vision', '=', True)]",
+        domain="[('enabled', '=', True), ('provider_id.enabled', '=', True), ('supports_vision', '=', True), ('model_key', 'not ilike', '%:batch')]",
         help='Optional vision-capable model used when analysing an individual page. Defaults to the main vision model.',
     )
     ocr_ai_model_id = fields.Many2one(
         'aps.ai.model', string='OCR Vision Model',
-        domain="[('enabled', '=', True), ('provider_id.enabled', '=', True), ('supports_vision', '=', True), ('supports_ocr', '=', True)]",
+        domain="[('enabled', '=', True), ('provider_id.enabled', '=', True), ('supports_vision', '=', True), ('supports_ocr', '=', True), ('model_key', 'not ilike', '%:batch')]",
         help='Optional vision-capable OCR model used to convert imported question and mark-scheme images to text.',
     )
     analysis_scope = fields.Selection([
@@ -77,6 +77,11 @@ class APSExamPaperImport(models.Model):
     ], default='all', required=True, string='Pages Scope',
         help='Controls which rendered pages the "Analyse Pages" and "OCR" buttons process.')
     render_dpi = fields.Integer(default=300, required=True)
+    batch_processing = fields.Boolean(
+        string='Batch Processing',
+        help='Submit page analysis and section OCR requests through OpenRouter Batch. '
+        'The highest-priority enabled batch model with the required capabilities will be used.',
+    )
     crop_margin_left = fields.Integer(
         string='Left', default=_CROP_LEFT, required=True,
         help='Reference pixels at a 1500 px page height; scaled to the rendered page size.',
@@ -193,6 +198,22 @@ class APSExamPaperImport(models.Model):
             'domain': [('id', 'in', self._get_descendant_resources().ids)],
         }
 
+    def _get_batch_ai_model(self, require_ocr=False):
+        self.ensure_one()
+        model = self.env['aps.ai.model']._get_batch_generation_candidate(
+            require_vision=True,
+            require_ocr=require_ocr,
+        )
+        if not model:
+            if require_ocr:
+                raise UserError(_(
+                    'No enabled OpenRouter Batch model with vision and OCR support is configured.'
+                ))
+            raise UserError(_(
+                'No enabled OpenRouter Batch model with vision support is configured.'
+            ))
+        return model
+
     @api.model
     def create_from_resource(self, resource):
         """Create an import job from attachments linked to an existing resource.
@@ -240,6 +261,7 @@ class APSExamPaperImport(models.Model):
             'single_page_ai_model_id': previous.single_page_ai_model_id.id or False,
             'ocr_ai_model_id': previous.ocr_ai_model_id.id or False,
             'analysis_scope': previous.analysis_scope or 'all',
+            'batch_processing': previous.batch_processing,
         })
 
     def action_open_detected_sections(self):

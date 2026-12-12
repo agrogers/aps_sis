@@ -23,10 +23,10 @@
                 <header>
                     <button name="action_render_pages" type="object" string="Render Pages" class="btn-primary" invisible="state not in ['draft', 'uploaded'] or page_count != 0"/>
                     <button name="action_render_pages" type="object" string="Render Pages" class="btn-secondary" invisible="state in ['draft', 'uploaded'] and page_count == 0"/>
-                    <button name="action_analyse_pages_with_ai" type="object" string="Analyse ALL Pages" class="btn-primary" invisible="not ai_model_id or analysis_scope != 'all' or state != 'uploaded' or page_count == 0"/>
-                    <button name="action_analyse_pages_with_ai" type="object" string="Analyse ALL Pages" class="btn-secondary" invisible="not ai_model_id or analysis_scope != 'all' or state == 'uploaded'"/>
-                    <button name="action_analyse_pages_with_ai" type="object" string="Analyse Pending Pages" class="btn-primary" invisible="not ai_model_id or analysis_scope != 'pending' or state != 'uploaded' or page_count == 0"/>
-                    <button name="action_analyse_pages_with_ai" type="object" string="Analyse Pending Pages" class="btn-secondary" invisible="not ai_model_id or analysis_scope != 'pending' or state == 'uploaded'"/>
+                    <button name="action_analyse_pages_with_ai" type="object" string="Analyse ALL Pages" class="btn-primary" invisible="(not batch_processing and not ai_model_id) or analysis_scope != 'all' or state != 'uploaded' or page_count == 0"/>
+                    <button name="action_analyse_pages_with_ai" type="object" string="Analyse ALL Pages" class="btn-secondary" invisible="(not batch_processing and not ai_model_id) or analysis_scope != 'all' or state == 'uploaded'"/>
+                    <button name="action_analyse_pages_with_ai" type="object" string="Analyse Pending Pages" class="btn-primary" invisible="(not batch_processing and not ai_model_id) or analysis_scope != 'pending' or state != 'uploaded' or page_count == 0"/>
+                    <button name="action_analyse_pages_with_ai" type="object" string="Analyse Pending Pages" class="btn-secondary" invisible="(not batch_processing and not ai_model_id) or analysis_scope != 'pending' or state == 'uploaded'"/>
                     <button name="action_detect_sections" type="object" string="Detect Sections" class="btn-secondary"  />
                     <button name="action_build_resources" type="object" string="Build Resources" class="btn-primary" invisible="state != 'analysing'" />
                     <button name="action_build_resources" type="object" string="Build Resources" class="btn-secondary" invisible="state == 'analysing'" />
@@ -60,6 +60,10 @@
                             <field name="page_count" widget="statinfo" string="Pages"/>
                         </button>
                     </div>
+                    <div class="alert alert-info" role="status" invisible="not batch_processing">
+                        Batched processing is enabled for page analysis and section OCR. Results will be available
+                        after the provider finishes processing the batch.
+                    </div>
                     <notebook>
                         <page string="Details">
                             <group>
@@ -73,10 +77,11 @@
                                 </group>
                                 <group>
                                     <field name="analysis_scope"/>
-                                    <field name="ai_model_id" options="{'no_create': True}"/>
-                                    <field name="single_page_ai_model_id" options="{'no_create': True}"/>
-                                    <field name="ocr_ai_model_id" options="{'no_create': True}"/>
+                                    <field name="ai_model_id" options="{'no_create': True}" invisible="batch_processing"/>
+                                    <field name="single_page_ai_model_id" options="{'no_create': True}" invisible="batch_processing"/>
+                                    <field name="ocr_ai_model_id" options="{'no_create': True}" invisible="batch_processing"/>
                                     <field name="render_dpi"/>
+                                    <field name="batch_processing" widget="boolean_toggle"/>
                                 </group>
                             </group>
                             <group string="Crop Margins (reference pixels at 1500 px page height)">
@@ -164,7 +169,7 @@
                                     <field name="ai_state"/>
                                     <button name="action_view_page" type="object" string="View" icon="fa-eye" class="btn-link"/>
                                     <button name="action_view_analysis" type="object" string="View Result" icon="fa-list-alt" class="btn-link" invisible="ai_state != 'complete'"/>
-                                    <button name="action_analyse_page_with_ai" type="object" string="Analysis" icon="fa-magic" class="btn-link" invisible="not parent.ai_model_id "/>
+                                    <button name="action_analyse_page_with_ai" type="object" string="Analysis" icon="fa-magic" class="btn-link" invisible="not parent.ai_model_id and not parent.batch_processing"/>
                                 </list>
                             </field>
                         </page>

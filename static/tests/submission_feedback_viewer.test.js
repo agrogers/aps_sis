@@ -48,7 +48,7 @@ function makeViewer(feedbackHtml, feedbackLinks, recordData = {}) {
     viewer.state = {
         activeFeedbackId: null,
         hideImages: false,
-        modelAnswerDialogOpen: false,
+        questionInfoDialogOpen: false,
     };
     viewer.shouldScrollActiveChunkIntoView = false;
     return viewer;
@@ -125,7 +125,7 @@ test("table-only feedback links work without showing targeted-feedback chips", (
     expect(answerRoot.querySelector('[data-chunk-id="c1"].is-active')).not.toBe(null);
 });
 
-test("model-answer button toggles the floating panel", () => {
+test("question-info button toggles the floating panel", () => {
     const modelAnswer = "<p>The reference answer.</p>";
     const viewer = makeViewer("", [], {
         model_answer: modelAnswer,
@@ -136,15 +136,166 @@ test("model-answer button toggles the floating panel", () => {
         is_exam_condition_active: false,
     });
 
-    expect(viewer.canShowModelAnswer).toBe(true);
-    viewer.onModelAnswerClick();
-    expect(viewer.state.modelAnswerDialogOpen).toBe(true);
-    viewer.onModelAnswerClick();
-    expect(viewer.state.modelAnswerDialogOpen).toBe(false);
-    viewer.onModelAnswerClick();
-    expect(viewer.state.modelAnswerDialogOpen).toBe(true);
-    viewer.onModelAnswerDialogClose();
-    expect(viewer.state.modelAnswerDialogOpen).toBe(false);
+    expect(viewer.canShowQuestionInfo).toBe(true);
+    viewer.onQuestionInfoClick();
+    expect(viewer.state.questionInfoDialogOpen).toBe(true);
+    viewer.onQuestionInfoClick();
+    expect(viewer.state.questionInfoDialogOpen).toBe(false);
+    viewer.onQuestionInfoClick();
+    expect(viewer.state.questionInfoDialogOpen).toBe(true);
+    viewer.onQuestionInfoDialogClose();
+    expect(viewer.state.questionInfoDialogOpen).toBe(false);
+});
+
+test("question-info panel follows the active submission and its access rules", () => {
+    const firstAnswer = "<p>First reference answer.</p>";
+    const viewer = makeViewer("", [], {
+        question: "<p>What is the question?</p>",
+        has_question: "yes",
+        model_answer: firstAnswer,
+        model_answer_is_notes: false,
+        state: "complete",
+        has_answer: "yes",
+        is_current_user_faculty: false,
+        is_exam_condition_active: false,
+    });
+
+    viewer.onQuestionInfoClick();
+    expect(viewer.questionInfoSections.map((section) => section.id))
+        .toEqual(["question", "model_answer"]);
+    expect(viewer.questionInfoSections[1].content).toBe(firstAnswer);
+
+    const nextRecord = {
+        ...viewer.props.record,
+        resId: 2,
+        data: {
+            ...viewer.props.record.data,
+            model_answer: "<p>Second reference answer.</p>",
+        },
+    };
+    viewer._onRecordPropsChange({ record: nextRecord });
+    viewer.props.record = nextRecord;
+
+    expect(viewer.state.questionInfoDialogOpen).toBe(true);
+    expect(viewer.questionInfoSections[1].content).toBe("<p>Second reference answer.</p>");
+
+    const restrictedRecord = {
+        ...nextRecord,
+        resId: 3,
+        data: {
+            ...nextRecord.data,
+            state: "assigned",
+        },
+    };
+    viewer._onRecordPropsChange({ record: restrictedRecord });
+    viewer.props.record = restrictedRecord;
+
+    expect(viewer.state.questionInfoDialogOpen).toBe(true);
+    expect(viewer.questionInfoSections.map((section) => section.id)).toEqual(["question"]);
+});
+
+test("question-info sections include only available and permitted content", () => {
+    const viewer = makeViewer("", [], {
+        question: "<p>Question content.</p>",
+        has_question: "yes",
+        model_answer: "<p>Model answer content.</p>",
+        model_answer_is_notes: false,
+        state: "complete",
+        has_answer: "yes",
+        is_current_user_faculty: false,
+        is_exam_condition_active: false,
+        resource_notes: "<p>Notes content.</p>",
+        resource_has_notes: "yes",
+    });
+
+    expect(viewer.questionInfoSections.map((section) => section.id))
+        .toEqual(["question", "model_answer", "notes"]);
+    viewer.props.record.data.has_question = "hidden";
+    expect(viewer.questionInfoSections.map((section) => section.id))
+        .toEqual(["model_answer", "notes"]);
+    viewer.props.record.data.state = "assigned";
+    expect(viewer.questionInfoSections.map((section) => section.id)).toEqual(["notes"]);
+    viewer.props.record.data.resource_has_notes = "no";
+    expect(viewer.canShowQuestionInfo).toBe(false);
+});
+
+test("faculty notes use the model-answer field when marked as notes", () => {
+    const notes = "<p>Teacher notes.</p>";
+    const viewer = makeViewer("", [], {
+        model_answer: notes,
+        model_answer_is_notes: true,
+        is_current_user_faculty: true,
+    });
+
+    expect(viewer.questionInfoSections).toEqual([
+        { id: "notes", label: "Notes", content: notes },
+    ]);
+});
+
+test("question-info radio selection is remembered in browser storage", () => {
+    const storageKey = "aps_sis.submission_feedback_viewer.question_info_section";
+    const previousSelection = window.localStorage.getItem(storageKey);
+    const dialog = Object.create(SubmissionModelAnswerDialog.prototype);
+    dialog.props = {
+        sections: [
+            { id: "question", label: "Question", content: "<p>Question</p>" },
+            { id: "model_answer", label: "Model Answer", content: "<p>Answer</p>" },
+        ],
+    };
+
+    try {
+        window.localStorage.setItem(storageKey, "model_answer");
+        dialog.state = { selectedSectionId: dialog._loadSavedSectionId() };
+        expect(dialog.activeSectionId).toBe("model_answer");
+
+        dialog.props.sections = [dialog.props.sections[0]];
+        expect(dialog.activeSectionId).toBe("question");
+        dialog.props.sections = [
+            ...dialog.props.sections,
+            { id: "model_answer", label: "Model Answer", content: "<p>Answer</p>" },
+        ];
+        expect(dialog.activeSectionId).toBe("model_answer");
+
+        dialog.onSectionChange({ currentTarget: { value: "question" } });
+        expect(window.localStorage.getItem(storageKey)).toBe("question");
+    } finally {
+        if (previousSelection === null) {
+            window.localStorage.removeItem(storageKey);
+        } else {
+            window.localStorage.setItem(storageKey, previousSelection);
+        }
+    }
+});
+
+test("changing a radio selection expands the minimized dialog", () => {
+    const storageKey = "aps_sis.submission_feedback_viewer.question_info_section";
+    const previousSelection = window.localStorage.getItem(storageKey);
+    const dialog = Object.create(SubmissionModelAnswerDialog.prototype);
+    dialog.props = {
+        sections: [
+            { id: "question", label: "Question", content: "<p>Question</p>" },
+            { id: "model_answer", label: "Model Answer", content: "<p>Answer</p>" },
+        ],
+    };
+    dialog.state = { isCollapsed: true, selectedSectionId: "question" };
+    dialog.expandedHeight = 420;
+    dialog.dialogRef = { el: { style: { height: "" } } };
+    dialog._scheduleLayoutSave = () => {};
+    dialog._saveLayout = () => {};
+
+    try {
+        dialog.onSectionChange({ currentTarget: { value: "model_answer" } });
+
+        expect(dialog.state.isCollapsed).toBe(false);
+        expect(dialog.state.selectedSectionId).toBe("model_answer");
+        expect(dialog.dialogRef.el.style.height).toBe("420px");
+    } finally {
+        if (previousSelection === null) {
+            window.localStorage.removeItem(storageKey);
+        } else {
+            window.localStorage.setItem(storageKey, previousSelection);
+        }
+    }
 });
 
 test("floating model-answer panel can be dragged mostly off-screen", () => {
@@ -172,6 +323,86 @@ test("floating model-answer panel can be dragged mostly off-screen", () => {
     expect(panel.dialogRef.el.style.left).toBe("-404px");
     expect(panel.dialogRef.el.style.top).toBe("70px");
     expect(panel.dialogRef.el.style.right).toBe("auto");
+});
+
+test("floating model-answer panel minimizes to the header and restores its height", () => {
+    const panel = Object.create(SubmissionModelAnswerDialog.prototype);
+    panel.state = { isCollapsed: false };
+    panel.expandedHeight = null;
+    panel.dialogRef = {
+        el: {
+            getBoundingClientRect: () => ({ height: 420 }),
+            style: { height: "" },
+        },
+    };
+    panel._saveLayout = () => {};
+    panel._scheduleLayoutSave = () => {};
+
+    panel.onToggleCollapse();
+
+    expect(panel.state.isCollapsed).toBe(true);
+    expect(panel.expandedHeight).toBe(420);
+
+    panel.onToggleCollapse();
+
+    expect(panel.state.isCollapsed).toBe(false);
+    expect(panel.dialogRef.el.style.height).toBe("420px");
+    expect(panel.expandedHeight).toBe(null);
+});
+
+test("double-clicking dialog content toggles minimize and restore", () => {
+    const panel = Object.create(SubmissionModelAnswerDialog.prototype);
+    panel.state = { isCollapsed: false };
+    panel.expandedHeight = null;
+    panel.dialogRef = {
+        el: {
+            getBoundingClientRect: () => ({ height: 420 }),
+            style: { height: "" },
+        },
+    };
+    panel._saveLayout = () => {};
+    panel._scheduleLayoutSave = () => {};
+
+    panel.onDialogDoubleClick({ target: { closest: () => null } });
+    expect(panel.state.isCollapsed).toBe(true);
+
+    panel.onDialogDoubleClick({ target: { closest: () => null } });
+    expect(panel.state.isCollapsed).toBe(false);
+    expect(panel.dialogRef.el.style.height).toBe("420px");
+
+    panel.onDialogDoubleClick({ target: { closest: () => ({}) } });
+    expect(panel.state.isCollapsed).toBe(false);
+});
+
+test("floating model-answer panel can be resized from the bottom-left corner", () => {
+    const panel = Object.create(SubmissionModelAnswerDialog.prototype);
+    panel.dialogRef = {
+        el: {
+            getBoundingClientRect: () => ({ right: 600, top: 50, width: 500, height: 300 }),
+            style: { left: "", top: "", right: "", width: "", height: "" },
+        },
+    };
+    panel.resizeState = {
+        pointerId: 1,
+        startX: 100,
+        startY: 100,
+        right: 600,
+        top: 50,
+        width: 500,
+        height: 300,
+    };
+
+    panel.onResizeMove({
+        pointerId: 1,
+        clientX: 50,
+        clientY: 130,
+    });
+
+    expect(panel.dialogRef.el.style.left).toBe("50px");
+    expect(panel.dialogRef.el.style.top).toBe("50px");
+    expect(panel.dialogRef.el.style.right).toBe("auto");
+    expect(panel.dialogRef.el.style.width).toBe("550px");
+    expect(panel.dialogRef.el.style.height).toBe("330px");
 });
 
 test("floating model-answer panel can resize to 75% of a desktop viewport", () => {

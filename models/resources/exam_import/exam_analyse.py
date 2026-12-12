@@ -7,6 +7,7 @@ import math
 import mimetypes
 
 from odoo import _, api, models
+from odoo.addons.aps_ai.models.batch_image_utils import BATCH_IMAGE_ATTACHMENT_PREFIX
 from odoo.exceptions import UserError, ValidationError
 
 _logger = logging.getLogger(__name__)
@@ -49,7 +50,10 @@ class APSExamPaperImportAnalyse(models.Model):
         return self._build_analysis_run_notification(run)
 
     def _create_page_analysis_run(self, page=None, model=None):
-        model = model or self.ai_model_id
+        if self.batch_processing:
+            model = self._get_batch_ai_model()
+        else:
+            model = model or self.ai_model_id
         if not model or not model.enabled or not model.provider_id.enabled or not model.supports_vision:
             raise UserError(_('Select an enabled vision-capable AI model first.'))
         if page:
@@ -72,7 +76,11 @@ class APSExamPaperImportAnalyse(models.Model):
             'requested_by_id': self.env.user.id,
             'state': 'queued',
             'status_message': _('Queued page analysis...'),
+            'batch_requested': self.batch_processing,
+            'batch_model_id': model.id if self.batch_processing else False,
         })
+        if self.batch_processing:
+            run.batch_input_fingerprint = run._get_batch_input_fingerprint()
         run._queue_background_processing()
         return run
 
@@ -97,7 +105,10 @@ class APSExamPaperImportAnalyse(models.Model):
 
     def _page_analysis_user_message(self, model, page_record):
         page_image = page_record.attachment_id
-        image_uri = self._image_data_uri(page_image)
+        if model.env.context.get('aps_ai_batch_run_id'):
+            image_uri = '%s%s' % (BATCH_IMAGE_ATTACHMENT_PREFIX, page_image.id)
+        else:
+            image_uri = self._image_data_uri(page_image)
         if not image_uri:
             raise UserError(_('Rendered page %s is empty.') % page_image.name)
         content = [

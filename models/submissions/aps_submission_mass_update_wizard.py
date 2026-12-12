@@ -88,7 +88,7 @@ class APSSubmissionMassUpdateWizard(models.TransientModel):
     requeue_ai_override_model_id = fields.Many2one(
         'aps.ai.model',
         string='AI Model Override',
-        domain="[('enabled', '=', True)]",
+        domain="[('enabled', '=', True), ('model_key', 'not ilike', '%:batch')]",
         help='If set, this model will be used instead of the submission\'s configured model when requeueing.',
     )
 

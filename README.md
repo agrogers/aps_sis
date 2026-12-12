@@ -20,6 +20,7 @@
 4. [Security & Access Control](#security--access-control)
 5. [Key Workflows](#key-workflows)
    - [Freeform Scanned-Exam Marking](#freeform-scanned-exam-marking)
+   - [OpenRouter Batch Marking](#openrouter-batch-marking)
 6. [Dashboard & Analytics](#dashboard--analytics)
 7. [Progress Prediction Algorithm](#progress-prediction-algorithm)
 8. [Leaderboards](#leaderboards)
@@ -458,7 +459,46 @@ The system analyzes one image at a time, appends question-level feedback, and us
 
 An unclear question or missing/unreadable maximum mark does not stop analysis of the remaining questions or pages. The answer is assessed qualitatively where possible, flagged for teacher review, and shown in the feedback. Known-mark subtotals exclude unscored items; no complete paper score is saved when any item or page remains unassessed. The OCR Required resource tag does not trigger transcription for this action. Separate submission and exam-import OCR flows require a model marked **Supports OCR**; vision models must also have **Supports Vision** enabled. Because no official marking scheme is supplied, AI marks are indicative and should be reviewed by a teacher.
 
-### 4. Progress Tracking
+### 4. OpenRouter Batch Marking
+
+Teachers can use **Batch Queue** below **Requeue AI** on a submitted marking
+submission. This creates a normal APS AI Run, then queues its single-model
+request for the next APS AI batch dispatch. Text and image inputs are supported;
+image requests require a batch model configured with **Supports Vision**. The dispatcher groups
+requests by OpenRouter provider, model, and endpoint and orders them by resource
+ID to keep related marking requests together. A 30-minute scheduled job both
+submits eligible queued requests and polls active batches; the actual provider
+completion time is controlled by OpenRouter.
+
+Configure the OpenRouter provider and model in **AI > Models**. Enable
+**Supports Batch** only for models listed in OpenRouter's batch model catalog.
+For submissions whose prompt includes images, also enable **Supports Vision**.
+The first enabled compatible model by model priority, provider priority, and
+record ID is selected. If the configured model identifier includes a `:batch`
+suffix, APS AI removes that suffix for the request sent to OpenRouter.
+
+When a response arrives, APS SIS resumes the original AI Run and applies the
+mark only if the submission and marking configuration are unchanged and the run
+has not been superseded. Call logs retain provider results and usage even when
+the result is stale, cancelled, or superseded. Review run progress under
+**AI > Runs**, provider batches under **AI > Batches**, and per-request details
+under **AI > Call Logs**.
+
+For a batch that OpenRouter definitely rejected before creating a remote batch
+(for example, a guardrail-related HTTP 403), a system administrator can use
+**Retry Batch** on the failed batch after resolving the provider configuration.
+This creates a fresh run and call logs only if the original submission inputs
+are still current; the failed batch and its error logs remain available for
+audit. Batches with an unknown submission outcome or an existing remote batch
+cannot be retried this way.
+
+Batch requests are processed on OpenRouter's US-based infrastructure, and
+OpenRouter retains batch artifacts for up to 30 days. Batch Queue is not
+available for scanned-exam marking, OCR, multi-model marking, or sample
+comparison/scaling. Normal **Mark AI** and **Requeue AI** continue to use the
+existing non-batch marking path.
+
+### 5. Progress Tracking
 
 Resources whose `name` contains **" Progress"** (space + "Progress") are treated as **progress tracker resources**. Their submissions form the historical data series used for:
 - The progress line chart (trend over time)

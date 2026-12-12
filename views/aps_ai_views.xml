@@ -38,14 +38,16 @@
                        decoration-success="state == 'completed'"
                        decoration-danger="state == 'failed'"
                        decoration-warning="state == 'queued'"
-                       decoration-info="state == 'running'"
+                       decoration-info="state in ('running', 'awaiting_batch')"
                        decoration-muted="state == 'skipped'"/>
-                  <field name="processor_key" optional="show"/>
+                <field name="processor_key" optional="show"/>
                 <field name="request_origin" optional="hide"/>
                 <field name="requested_by_id" optional="hide"/>
                 <field name="submission_id" optional="show"/>
                 <field name="resource_id" optional="show"/>
                 <field name="ai_model_id" optional="show"/>
+                <field name="batch_requested" optional="hide"/>
+                <field name="batch_model_id" optional="hide"/>
                 <field name="prompt_tokens" optional="hide"/>
                 <field name="completion_tokens" optional="hide"/>
                 <field name="estimated_cost" optional="show" digits="[16,6]"/>
@@ -87,6 +89,11 @@
                             <field name="ai_model_id"/>
                             <field name="override_model_id"/>
                         </group>
+                    </group>
+                    <group string="Batch Processing" invisible="not batch_requested">
+                        <field name="batch_model_id"/>
+                        <field name="batch_waiting_log_id"/>
+                        <field name="batch_input_fingerprint"/>
                     </group>
                     <group>
                         <group string="Timing">

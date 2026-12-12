@@ -8,7 +8,10 @@ import re
 from html import escape
 
 from odoo import _, models
+from odoo.addons.aps_ai.models.batch_image_utils import BATCH_IMAGE_ATTACHMENT_PREFIX
 from odoo.exceptions import UserError
+
+from odoo.addons.aps_ai.models.exceptions import APSAIBatchQueued
 
 _logger = logging.getLogger(__name__)
 
@@ -51,7 +54,10 @@ class APSExamPaperImportOcr(models.Model):
             sections = sections.filtered(lambda section: section.ocr_state != 'complete')
         if not sections:
             raise UserError(_('No sections require OCR.'))
-        model = self.ocr_ai_model_id or self.single_page_ai_model_id or self.ai_model_id
+        if self.batch_processing:
+            model = self._get_batch_ai_model(require_ocr=True)
+        else:
+            model = self.ocr_ai_model_id or self.single_page_ai_model_id or self.ai_model_id
         if (
             not model
             or not model.enabled
@@ -66,7 +72,11 @@ class APSExamPaperImportOcr(models.Model):
             'requested_by_id': self.env.user.id, 'state': 'queued',
             'status_message': _('Queued OCR...'),
             'completes_import': completes_import,
+            'batch_requested': self.batch_processing,
+            'batch_model_id': model.id if self.batch_processing else False,
         })
+        if self.batch_processing:
+            run.batch_input_fingerprint = run._get_batch_input_fingerprint()
         run._queue_background_processing()
         return run
 
@@ -133,12 +143,15 @@ class APSExamPaperImportOcr(models.Model):
         if getattr(section, cache_key_field) == cache_key and cached_markdown:
             return cached_markdown, 'cache_hit'
 
-        markdown = self._ocr_images(
-            model,
-            images,
-            document_label,
-            prepared_images=image_data,
-        )
+        try:
+            markdown = self._ocr_images(
+                model,
+                images,
+                document_label,
+                prepared_images=image_data,
+            )
+        except APSAIBatchQueued:
+            raise
         if markdown:
             section.write({
                 cache_key_field: cache_key,
@@ -192,6 +205,7 @@ class APSExamPaperImportOcr(models.Model):
             prepared_images.append({
                 'bytes': image_bytes,
                 'mime_type': mime_type,
+                'attachment_id': attachment.id,
             })
         return prepared_images
 
@@ -236,12 +250,17 @@ class APSExamPaperImportOcr(models.Model):
             'text': 'Transcribe the supplied %s images.' % document_label,
         }]
         for image in image_data:
-            user_content.append({
-                'type': 'image_url',
-                'image_url': {'url': 'data:%s;base64,%s' % (
+            image_url = (
+                '%s%s' % (BATCH_IMAGE_ATTACHMENT_PREFIX, image['attachment_id'])
+                if model.env.context.get('aps_ai_batch_run_id')
+                else 'data:%s;base64,%s' % (
                     image['mime_type'],
                     base64.b64encode(image['bytes']).decode('ascii'),
-                )},
+                )
+            )
+            user_content.append({
+                'type': 'image_url',
+                'image_url': {'url': image_url},
             })
         result = model._execute_logged_router_call({
             'model': model.model_key,

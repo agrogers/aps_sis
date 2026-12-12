@@ -210,7 +210,7 @@ class TestFreeformAssessment(TransactionCase):
         prompt = self._create_prompt('Freeform Assessment', 'Assess the answer.')
         ocr_tags = self.env['aps.resource.tags'].create([
             {'name': 'OCR Required'},
-            {'name': 'OCR Required Primary'},
+            {'name': 'OCR Required Visible'},
         ])
         resource = self._create_resource(prompts=[prompt], tags=ocr_tags)
 

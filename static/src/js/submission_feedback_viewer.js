@@ -16,28 +16,37 @@ import { standardFieldProps } from "@web/views/fields/standard_field_props";
 
 const HIDE_IMAGES_STORAGE_PREFIX = "aps_sis.submission_feedback_viewer.hide_images";
 const MODEL_ANSWER_PANEL_STORAGE_KEY = "aps_sis.submission_feedback_viewer.model_answer_panel";
+const QUESTION_INFO_SECTION_STORAGE_KEY = "aps_sis.submission_feedback_viewer.question_info_section";
+let questionInfoRadioGroupCount = 0;
 
 export class SubmissionModelAnswerDialog extends Component {
     static template = "aps_sis.SubmissionModelAnswerDialog";
     static props = {
-        modelAnswer: { type: String },
+        sections: { type: Array },
         onClose: { type: Function },
     };
 
     setup() {
         this.answerRef = useRef("answer");
         this.dialogRef = useRef("dialog");
+        this.radioGroupName = `aps-question-info-${questionInfoRadioGroupCount++}`;
         this.dragState = null;
+        this.resizeState = null;
+        this.expandedHeight = null;
         this.resizeObserver = null;
         this.layoutSaveFrame = null;
         this.savedLayoutStyle = this._getSavedLayoutStyle();
+        this.state = useState({
+            isCollapsed: false,
+            selectedSectionId: this._loadSavedSectionId(),
+        });
         onMounted(() => {
-            this._renderMath();
             if (window.ResizeObserver) {
                 this.resizeObserver = new window.ResizeObserver(() => this._scheduleLayoutSave());
                 this.resizeObserver.observe(this.dialogRef.el);
             }
         });
+        onPatched(() => this._renderMath());
         onWillUnmount(() => {
             this.resizeObserver?.disconnect();
             if (this.layoutSaveFrame !== null) {
@@ -48,12 +57,43 @@ export class SubmissionModelAnswerDialog extends Component {
         });
     }
 
-    get modelAnswerMarkup() {
-        return markup(this.props.modelAnswer);
+    get activeSectionId() {
+        return this.props.sections.some((section) => section.id === this.state.selectedSectionId)
+            ? this.state.selectedSectionId
+            : this.props.sections[0]?.id || "";
+    }
+
+    get activeSectionMarkup() {
+        const section = this.props.sections.find((item) => item.id === this.activeSectionId);
+        return markup(section?.content || "");
+    }
+
+    onSectionChange(ev) {
+        const sectionId = ev.currentTarget.value;
+        if (!this.props.sections.some((section) => section.id === sectionId)) {
+            return;
+        }
+        if (this.state.isCollapsed) {
+            this.onToggleCollapse();
+        }
+        this.state.selectedSectionId = sectionId;
+        try {
+            window.localStorage.setItem(QUESTION_INFO_SECTION_STORAGE_KEY, sectionId);
+        } catch {
+            // Keep the selected section usable when browser storage is unavailable.
+        }
+    }
+
+    _loadSavedSectionId() {
+        try {
+            return window.localStorage.getItem(QUESTION_INFO_SECTION_STORAGE_KEY) || "";
+        } catch {
+            return "";
+        }
     }
 
     onDragStart(ev) {
-        if (ev.button !== 0 || ev.target?.closest?.("button")) {
+        if (ev.button !== 0 || ev.target?.closest?.("button, input, label")) {
             return;
         }
         ev.preventDefault();
@@ -96,8 +136,105 @@ export class SubmissionModelAnswerDialog extends Component {
         this._saveLayout();
     }
 
+    onResizeStart(ev) {
+        if (ev.button !== 0) {
+            return;
+        }
+        const rect = this.dialogRef.el.getBoundingClientRect();
+        this.resizeState = {
+            pointerId: ev.pointerId,
+            startX: ev.clientX,
+            startY: ev.clientY,
+            right: rect.right,
+            top: rect.top,
+            width: rect.width,
+            height: rect.height,
+        };
+        ev.currentTarget.setPointerCapture?.(ev.pointerId);
+    }
+
+    onResizeMove(ev) {
+        if (!this.resizeState || ev.pointerId !== this.resizeState.pointerId) {
+            return;
+        }
+        this._applyBottomLeftResize(
+            this.resizeState.right,
+            this.resizeState.top,
+            this.resizeState.width + this.resizeState.startX - ev.clientX,
+            this.resizeState.height + ev.clientY - this.resizeState.startY
+        );
+    }
+
+    onResizeEnd(ev) {
+        if (!this.resizeState || ev.pointerId !== this.resizeState.pointerId) {
+            return;
+        }
+        if (ev.currentTarget.hasPointerCapture?.(ev.pointerId)) {
+            ev.currentTarget.releasePointerCapture(ev.pointerId);
+        }
+        this.resizeState = null;
+        this._saveLayout();
+    }
+
+    onResizeKeydown(ev) {
+        const step = ev.shiftKey ? 40 : 10;
+        const rect = this.dialogRef.el.getBoundingClientRect();
+        let width = rect.width;
+        let height = rect.height;
+        if (ev.key === "ArrowLeft") {
+            width += step;
+        } else if (ev.key === "ArrowRight") {
+            width -= step;
+        } else if (ev.key === "ArrowDown") {
+            height += step;
+        } else if (ev.key === "ArrowUp") {
+            height -= step;
+        } else {
+            return;
+        }
+        ev.preventDefault();
+        this._applyBottomLeftResize(rect.right, rect.top, width, height);
+        this._saveLayout();
+    }
+
     onClose() {
         this.props.onClose();
+    }
+
+    onDialogDoubleClick(ev) {
+        if (ev.target?.closest?.("button, input, label, select, textarea, a")) {
+            return;
+        }
+        this.onToggleCollapse();
+    }
+
+    onToggleCollapse() {
+        const panel = this.dialogRef.el;
+        if (this.state.isCollapsed) {
+            panel.style.height = `${this.expandedHeight}px`;
+            this.state.isCollapsed = false;
+            this._scheduleLayoutSave();
+            this.expandedHeight = null;
+            return;
+        }
+        this._saveLayout();
+        this.expandedHeight = panel.getBoundingClientRect().height;
+        this.state.isCollapsed = true;
+    }
+
+    _applyBottomLeftResize(right, top, width, height) {
+        const limits = this._getPanelSizeLimits();
+        const boundedWidth = Math.min(limits.maxWidth, Math.max(limits.minWidth, width));
+        const boundedHeight = Math.min(limits.maxHeight, Math.max(limits.minHeight, height));
+        const visibleWidth = Math.min(96, boundedWidth);
+        const minLeft = visibleWidth - boundedWidth;
+        const maxLeft = Math.max(0, window.innerWidth - visibleWidth);
+        const left = Math.min(maxLeft, Math.max(minLeft, right - boundedWidth));
+        this.dialogRef.el.style.left = `${left}px`;
+        this.dialogRef.el.style.top = `${top}px`;
+        this.dialogRef.el.style.right = "auto";
+        this.dialogRef.el.style.width = `${boundedWidth}px`;
+        this.dialogRef.el.style.height = `${boundedHeight}px`;
     }
 
     _getPanelSizeLimits() {
@@ -168,12 +305,15 @@ export class SubmissionModelAnswerDialog extends Component {
             return;
         }
         const rect = panel.getBoundingClientRect();
+        const height = this.state?.isCollapsed && this.expandedHeight !== null
+            ? this.expandedHeight
+            : rect.height;
         try {
             window.localStorage.setItem(MODEL_ANSWER_PANEL_STORAGE_KEY, JSON.stringify({
                 left: Math.round(rect.left),
                 top: Math.round(rect.top),
                 width: Math.round(rect.width),
-                height: Math.round(rect.height),
+                height: Math.round(height),
             }));
         } catch {
             // Keep the panel usable when browser storage is unavailable.
@@ -219,23 +359,9 @@ export class SubmissionFeedbackViewer extends Component {
         this.state = useState({
             activeFeedbackId: undefined,
             hideImages: this._loadHideImagesPreference(),
-            modelAnswerDialogOpen: false,
+            questionInfoDialogOpen: false,
         });
-        onWillUpdateProps((nextProps) => {
-            if (
-                nextProps.record.resModel !== this.props.record.resModel
-                || nextProps.record.resId !== this.props.record.resId
-            ) {
-                this.state.activeFeedbackId = undefined;
-                this.state.modelAnswerDialogOpen = false;
-            }
-            if (
-                this._getHideImagesStorageKey(nextProps.record)
-                !== this._getHideImagesStorageKey(this.props.record)
-            ) {
-                this.state.hideImages = this._loadHideImagesPreference(nextProps.record);
-            }
-        });
+        onWillUpdateProps((nextProps) => this._onRecordPropsChange(nextProps));
         onWillStart(async () => {
             try {
                 await loadAssets({
@@ -503,6 +629,52 @@ export class SubmissionFeedbackViewer extends Component {
         );
     }
 
+    get questionInfoSections() {
+        const data = this.props.record.data;
+        const sections = [];
+        const canShowQuestion = (
+            data.question
+            && data.has_question !== "no"
+            && (data.is_current_user_faculty || data.has_question !== "hidden")
+        );
+        if (canShowQuestion) {
+            sections.push({ id: "question", label: "Question", content: data.question });
+        }
+        if (this.canShowModelAnswer) {
+            sections.push({
+                id: "model_answer",
+                label: "Model Answer",
+                content: data.model_answer,
+            });
+        }
+        const notes = data.is_current_user_faculty
+            ? (data.model_answer_is_notes ? data.model_answer : "")
+            : (data.resource_has_notes !== "no" ? data.resource_notes : "");
+        if (notes) {
+            sections.push({ id: "notes", label: "Notes", content: notes });
+        }
+        return sections;
+    }
+
+    get canShowQuestionInfo() {
+        return this.questionInfoSections.length > 0;
+    }
+
+    _onRecordPropsChange(nextProps) {
+        if (
+            nextProps.record.resModel !== this.props.record.resModel
+            || nextProps.record.resId !== this.props.record.resId
+        ) {
+            this.state.activeFeedbackId = undefined;
+        }
+        if (
+            this._getHideImagesStorageKey(nextProps.record)
+            !== this._getHideImagesStorageKey(this.props.record)
+        ) {
+            this.state.hideImages = this._loadHideImagesPreference(nextProps.record);
+        }
+    }
+
     get answerMarkup() {
         if (this.shouldRenderChunkedAnswer && this.answerChunkedHtml) {
             const answerField = this.props.answerField || "answer";
@@ -700,12 +872,12 @@ export class SubmissionFeedbackViewer extends Component {
         this.onFeedbackClick({ currentTarget: button });
     }
 
-    onModelAnswerClick() {
-        this.state.modelAnswerDialogOpen = !this.state.modelAnswerDialogOpen;
+    onQuestionInfoClick() {
+        this.state.questionInfoDialogOpen = !this.state.questionInfoDialogOpen;
     }
 
-    onModelAnswerDialogClose() {
-        this.state.modelAnswerDialogOpen = false;
+    onQuestionInfoDialogClose() {
+        this.state.questionInfoDialogOpen = false;
     }
 }
 

@@ -100,7 +100,7 @@ class APSResourceSubmissionAIFeedback(models.Model):
     ai_override_model_id = fields.Many2one(
         'aps.ai.model',
         string='AI Model',
-        domain="[('enabled', '=', True)]",
+        domain="[('enabled', '=', True), ('model_key', 'not ilike', '%:batch')]",
         help='If set, this model will be used for AI marking instead of the resource\'s configured model.',
         copy=False,
     )
@@ -210,7 +210,7 @@ class APSResourceSubmissionAIFeedback(models.Model):
             (tag.name or '').strip().casefold()
             for tag in resource.tag_ids
         }
-        if 'ocr required primary' in tag_names:
+        if 'ocr required visible' in tag_names:
             return 'primary'
         if 'ocr required' in tag_names:
             return 'inline'
@@ -658,7 +658,11 @@ class APSResourceSubmissionAIFeedback(models.Model):
 
             if self.ai_override_model_id:
                 model = self.ai_override_model_id
-                if not model.enabled or not model.provider_id.enabled or not model.supports_vision:
+                if (
+                    not model.enabled
+                    or not model.provider_id.enabled
+                    or not model.supports_vision
+                ):
                     return self._build_freeform_preflight_error(_(
                         'The selected AI model must be enabled and support vision input.'
                     ))
@@ -959,11 +963,117 @@ class APSResourceSubmissionAIFeedback(models.Model):
             return self.env.user.id
         return self.env.user.id
 
+    def _get_ai_batch_marking_fingerprint(self, model):
+        self.ensure_one()
+        resource = self.resource_id
+        feedback_context = self._build_ai_feedback_ctx(include_reasoning=True)
+
+        def field_value(record, field_name):
+            value = record[field_name]
+            field_type = record._fields[field_name].type
+            if field_type == 'many2one':
+                return value.id or False
+            if field_type in ('many2many', 'one2many'):
+                return value.ids
+            return value
+
+        prompt_fields = (
+            'prompt_name',
+            'prompt',
+            'message_section',
+            'active',
+            'enabled',
+            'always_include',
+            'sequence',
+            'model_ids',
+            'tag_ids',
+        )
+        prompt_snapshot = []
+        prompts = (
+            feedback_context.get('prompt_ids', self.env['ai_prompts'].browse())
+            | resource.ai_active_prompts
+        ).sorted(key=lambda prompt: (prompt.sequence or 0, prompt.id))
+        for prompt in prompts:
+            prompt_snapshot.append({
+                field_name: field_value(prompt, field_name)
+                for field_name in prompt_fields
+                if field_name in prompt._fields
+            })
+
+        resource_fields = (
+            'ai_action',
+            'ai_instructions',
+            'ai_use_model_answer',
+            'ai_use_question',
+            'ai_use_notes',
+            'ai_targeted_feedback',
+            'ai_toc',
+            'ai_summary',
+            'ai_analysis',
+            'ai_table_of_results',
+            'ai_merge_responses',
+            'ai_merge_response_chunks',
+            'question',
+            'answer',
+            'notes',
+            'marks',
+        )
+        snapshot = {
+            'submission': {
+                'id': self.id,
+                'task_id': self.task_id.id,
+                'resource_id': resource.id,
+                'student_id': self.student_id.id,
+                'state': self.state,
+                'answer': self.answer or '',
+                'question': self.question or '',
+                'feedback': self.feedback or '',
+                'score': self.score,
+                'out_of_marks': self.out_of_marks,
+            },
+            'resource': {
+                field_name: resource[field_name]
+                for field_name in resource_fields
+                if field_name in resource._fields
+            },
+            'feedback_context': {
+                field_name: feedback_context.get(field_name)
+                for field_name in (
+                    'instructions',
+                    'out_of_marks',
+                    'use_question',
+                    'question',
+                    'use_model_answer',
+                    'model_answer',
+                    'use_note',
+                    'notes',
+                    'student_answer_html',
+                    'ai_targeted_feedback',
+                    'image_prompt_names',
+                )
+            },
+            'prompts': prompt_snapshot,
+            'model': {
+                'id': model.id,
+                'provider_id': model.provider_id.id,
+                'model_key': model.model_key,
+                'temperature': model.temperature,
+                'max_completion_tokens': model.max_completion_tokens,
+                'force_json_response': model.force_json_response,
+                'supports_batch': model.supports_batch,
+                'supports_vision': model.supports_vision,
+                'disable_reasoning': model.disable_reasoning,
+                'reasoning_effort': model.reasoning_effort,
+            },
+        }
+        serialized = json.dumps(snapshot, sort_keys=True, ensure_ascii=False, default=str)
+        return hashlib.sha256(serialized.encode('utf-8')).hexdigest()
+
     def _get_active_ai_run(self):
         self.ensure_one()
         return self.env['aps.ai.run'].sudo().search([
             ('submission_id', '=', self.id),
-            ('state', 'in', ('queued', 'running')),
+            ('state', 'in', ('queued', 'running', 'awaiting_batch')),
         ], limit=1, order='create_date desc, id desc')
 
     def _start_ai_marking_background_run(
@@ -1327,7 +1437,11 @@ class APSResourceSubmissionAIFeedback(models.Model):
         override = ai_run.override_model_id if ai_run else self.ai_override_model_id
         if override:
             model = override.with_user(self.env.uid)
-            if not model.enabled or not model.provider_id.enabled or not model.supports_vision:
+            if (
+                not model.enabled
+                or not model.provider_id.enabled
+                or not model.supports_vision
+            ):
                 raise UserError(_('The selected AI model must be enabled and support vision input.'))
             return model
 
@@ -2031,6 +2145,79 @@ class APSResourceSubmissionAIFeedback(models.Model):
         self.ensure_one()
         self._validate_ai_marking_request()
         return self._start_marking_with_ai()
+
+    def action_batch_queue(self):
+        self.ensure_one()
+        self._validate_ai_marking_request()
+        if self.state != 'submitted':
+            raise UserError(_('Only submitted submissions can be queued for batch marking.'))
+        if self.ai_action in ('none', 'manual', 'mark_scanned_exam'):
+            raise UserError(_('Batch Queue is only available for standard AI submission marking.'))
+        if self._answer_requires_ocr():
+            if self._has_pending_submission_ocr():
+                raise UserError(_('Wait for submission OCR to finish before using Batch Queue.'))
+            raise UserError(_(
+                'Complete required OCR before using Batch Queue. Batch marking does not start OCR.'
+            ))
+        if self._get_ai_context_content_status(
+            self._get_ai_marking_student_answer_html(),
+            student_answer=True,
+        ) == 'absent':
+            raise UserError(_('Add a student answer before using Batch Queue.'))
+        preflight = self._get_ai_marking_content_preflight()
+        if preflight:
+            raise UserError(
+                preflight.get('error_text')
+                or _('This submission does not have enough marking context for AI marking.')
+            )
+        if self._uses_sample_comparison() or self._uses_sample_scaling():
+            raise UserError(_(
+                'Batch Queue is not available for sample comparison or sample scaling workflows.'
+            ))
+
+        ai_model = self.env['aps.ai.model']
+        feedback_context = self._build_ai_feedback_ctx(include_reasoning=True)
+        requires_vision = ai_model._feedback_context_requires_vision(feedback_context)
+        batch_model = ai_model._get_batch_generation_candidate(require_vision=requires_vision)
+        if not batch_model:
+            if requires_vision:
+                raise UserError(_(
+                    'No enabled OpenRouter Batch model with Supports Vision is configured for this image '
+                    'submission. Enable Supports Batch and Supports Vision on an eligible model.'
+                ))
+            raise UserError(_(
+                'No enabled OpenRouter model is configured for Batch. Enable Supports Batch on an '
+                'eligible model and verify that it appears in OpenRouter\'s batch model catalog.'
+            ))
+
+        active_runs = self.env['aps.ai.run'].sudo().search([
+            ('submission_id', '=', self.id),
+            ('processor_key', '=', 'standard'),
+            ('state', 'in', ('queued', 'running', 'awaiting_batch')),
+        ], order='create_date desc, id desc')
+        non_batch_runs = active_runs.filtered(lambda run: not run.batch_requested)
+        if non_batch_runs:
+            raise UserError(_('Another AI marking run is already active for this submission.'))
+        for previous_run in active_runs:
+            previous_run._supersede_batch_run()
+
+        run = self.env['aps.ai.run'].sudo().create({
+            'submission_id': self.id,
+            'requested_by_id': self._get_ai_run_requested_by_id('manual'),
+            'state': 'queued',
+            'status_message': _('Queued and waiting for OpenRouter Batch dispatch...'),
+            'request_origin': 'manual',
+            'processor_key': 'standard',
+            'batch_requested': True,
+            'batch_model_id': batch_model.id,
+            'batch_input_fingerprint': self._get_ai_batch_marking_fingerprint(batch_model),
+        })
+        run._queue_background_processing()
+        return self._build_ai_run_notification(
+            run,
+            _('Batch Marking Queued'),
+            _('The submission will be sent in the next OpenRouter Batch dispatch cycle.'),
+        )
 
     def action_submit_and_mark_with_ai(self):
         self.ensure_one()

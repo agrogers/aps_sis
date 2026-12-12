@@ -1,5 +1,6 @@
 import base64
 import importlib.util
+import json
 import time
 from io import BytesIO
 from pathlib import Path
@@ -26,6 +27,20 @@ class TestExamPaperImport(TransactionCase):
             'mimetype': 'application/pdf',
             'res_model': 'aps.resources',
             'res_id': self.resource.id,
+        })
+
+    def _batch_model(self, name, supports_ocr=False):
+        provider = self.env['aps.ai.provider'].create({
+            'name': '%s provider' % name,
+            'api_base_url': 'https://openrouter.ai/api/v1',
+        })
+        return self.env['aps.ai.model'].create({
+            'name': name,
+            'model_key': 'test/%s' % name.lower().replace(' ', '-'),
+            'provider_id': provider.id,
+            'supports_vision': True,
+            'supports_ocr': supports_ocr,
+            'supports_batch': True,
         })
 
     def _process_ocr_for_resources(
@@ -338,6 +353,254 @@ class TestExamPaperImport(TransactionCase):
         self._attachment('Paper_QUE.pdf')
         with self.assertRaises(UserError):
             self.env['aps.exam.paper.import'].create_from_resource(self.resource)
+
+    def test_batch_processing_toggle_is_shown_and_persisted(self):
+        importer = self.env['aps.exam.paper.import'].create({
+            'name': 'Batch processing paper',
+            'resource_id': self.resource.id,
+            'question_attachment_id': self._attachment('batch-que.pdf').id,
+            'mark_scheme_attachment_id': self._attachment('batch-rms.pdf').id,
+            'batch_processing': True,
+        })
+
+        view = self.env.ref('aps_sis.view_aps_exam_paper_import_form')
+        root = ElementTree.fromstring(view.arch_db)
+        toggle = root.find(".//field[@name='batch_processing']")
+        notice = root.find(".//div[@role='status']")
+        model_fields = [
+            root.find(".//field[@name='%s']" % field_name)
+            for field_name in ('ai_model_id', 'single_page_ai_model_id', 'ocr_ai_model_id')
+        ]
+        page_analysis_buttons = root.findall(
+            ".//button[@name='action_analyse_pages_with_ai']"
+        )
+        page_analysis_list_button = root.find(
+            ".//field[@name='page_ids']/list/button[@name='action_analyse_page_with_ai']"
+        )
+
+        self.assertTrue(importer.batch_processing)
+        self.assertEqual(toggle.get('widget'), 'boolean_toggle')
+        self.assertEqual(notice.get('invisible'), 'not batch_processing')
+        self.assertTrue(all(field.get('invisible') == 'batch_processing' for field in model_fields))
+        self.assertTrue(all(
+            '(not batch_processing and not ai_model_id)' in button.get('invisible')
+            for button in page_analysis_buttons
+        ))
+        self.assertEqual(
+            page_analysis_list_button.get('invisible'),
+            'not parent.ai_model_id and not parent.batch_processing',
+        )
+        self.assertLess(
+            list(root.find('sheet')).index(notice),
+            list(root.find('sheet')).index(root.find('.//notebook')),
+        )
+
+    def test_batch_page_analysis_uses_default_model_without_form_selection(self):
+        importer = self.env['aps.exam.paper.import'].create({
+            'name': 'Batch page analysis',
+            'resource_id': self.resource.id,
+            'question_attachment_id': self._attachment('batch-analysis-que.pdf').id,
+            'mark_scheme_attachment_id': self._attachment('batch-analysis-rms.pdf').id,
+            'batch_processing': True,
+            'analysis_scope': 'pending',
+        })
+        page_attachment = self.env['ir.attachment'].create({
+            'name': 'batch-analysis-page.png',
+            'type': 'binary',
+            'datas': 'aGVsbG8=',
+            'mimetype': 'image/png',
+        })
+        page = self.env['aps.exam.paper.page'].create({
+            'import_id': importer.id,
+            'document_type': 'question',
+            'page_number': 1,
+            'render_dpi': 150,
+            'attachment_id': page_attachment.id,
+            'ai_state': 'failed',
+        })
+        batch_model = self._batch_model('Batch Vision Model')
+        run_model = self.env['aps.ai.run']
+
+        with (
+            patch.object(type(importer), '_get_batch_ai_model', return_value=batch_model) as get_batch_model,
+            patch.object(type(run_model), '_get_batch_input_fingerprint', return_value='fingerprint'),
+            patch.object(type(run_model), '_queue_background_processing'),
+        ):
+            run = importer._create_page_analysis_run(page=page)
+
+        get_batch_model.assert_called_once_with()
+        self.assertEqual(run.ai_model_id, batch_model)
+        self.assertEqual(run.batch_model_id, batch_model)
+        self.assertIn(page, run.page_ids)
+        self.assertEqual(page.ai_state, 'pending')
+
+    def test_batch_page_analysis_flows_from_action_to_signed_submission(self):
+        importer = self.env['aps.exam.paper.import'].create({
+            'name': 'Full batch page analysis path',
+            'resource_id': self.resource.id,
+            'question_attachment_id': self._attachment('full-path-que.pdf').id,
+            'mark_scheme_attachment_id': self._attachment('full-path-rms.pdf').id,
+            'batch_processing': True,
+            'analysis_scope': 'pending',
+        })
+        image = self.env['ir.attachment'].create({
+            'name': 'full-path-page.png',
+            'type': 'binary',
+            'datas': base64.b64encode(b'page image'),
+            'mimetype': 'image/png',
+        })
+        page = self.env['aps.exam.paper.page'].create({
+            'import_id': importer.id,
+            'document_type': 'question',
+            'page_number': 1,
+            'render_dpi': 150,
+            'width': 1000,
+            'height': 1500,
+            'attachment_id': image.id,
+        })
+        batch_model = self._batch_model('Full Path Batch Vision Model')
+        run_model = self.env['aps.ai.run']
+        batch_model_api = self.env['aps.ai.batch']
+
+        with (
+            patch.object(type(importer), '_get_batch_ai_model', return_value=batch_model),
+            patch.object(type(run_model), '_get_batch_input_fingerprint', return_value='fingerprint'),
+            patch.object(type(run_model), '_queue_background_processing'),
+            patch.object(type(run_model), '_commit_background_work'),
+            patch.object(
+                type(run_model), '_write_progress', autospec=True,
+                side_effect=lambda record, values: record.write(values),
+            ),
+            patch.object(self.env.cr, 'commit'),
+        ):
+            action = importer.action_analyse_pages_with_ai()
+            run = run_model.browse(action['params']['run_id'])
+            run._process_background()
+
+            call_log = self.env['aps.ai.call.log'].search([
+                ('batch_run_model', '=', run._name),
+                ('batch_run_id', '=', run.id),
+            ], limit=1)
+            self.assertTrue(call_log)
+            self.assertEqual(run.state, 'awaiting_batch')
+            self.assertEqual(page.ai_state, 'pending')
+            self.assertEqual(call_log.state, 'batch_queued')
+            self.assertIn(
+                'aps-ai-attachment://%s' % image.id,
+                call_log.batch_request_payload,
+            )
+            self.assertNotIn('data:image/', call_log.batch_request_payload)
+
+            with (
+                patch.object(
+                    type(batch_model_api),
+                    '_request_json',
+                    autospec=True,
+                    return_value={'id': 'full-path-batch-test', 'status': 'validating'},
+                ) as submit_batch,
+                patch.object(
+                    type(batch_model),
+                    '_get_signed_batch_image_url',
+                    autospec=True,
+                    return_value=(
+                        'https://batch.example.test/aps_ai/batch_image/%s/123/signed'
+                        % image.id
+                    ),
+                ),
+                patch.object(type(batch_model_api), '_poll_active_batches'),
+            ):
+                batch_model_api.cron_process_openrouter_batches()
+
+            submitted_payload = submit_batch.call_args.args[-1]
+            submitted_image = submitted_payload['requests'][0]['body']['messages'][1]['content'][0]
+            self.assertEqual(
+                submitted_image['image_url']['url'],
+                'https://batch.example.test/aps_ai/batch_image/%s/123/signed' % image.id,
+            )
+            self.assertNotIn('data:', json.dumps(submitted_payload))
+            self.assertEqual(call_log.state, 'batch_submitted')
+            self.assertEqual(run.state, 'awaiting_batch')
+
+    def test_batch_ocr_uses_default_ocr_capable_model(self):
+        resource = self.env['aps.resources'].create({'name': 'Batch OCR resource'})
+        importer = self.env['aps.exam.paper.import'].create({
+            'name': 'Batch OCR paper',
+            'resource_id': self.resource.id,
+            'question_attachment_id': self._attachment('batch-ocr-que.pdf').id,
+            'mark_scheme_attachment_id': self._attachment('batch-ocr-rms.pdf').id,
+            'batch_processing': True,
+        })
+        section = self.env['aps.exam.paper.section'].create({
+            'import_id': importer.id,
+            'source_key': 'Q1',
+            'display_label': 'Q1',
+            'resource_id': resource.id,
+        })
+        batch_model = self._batch_model('Batch OCR Model', supports_ocr=True)
+        run_model = self.env['aps.ai.run']
+
+        with (
+            patch.object(type(importer), '_get_batch_ai_model', return_value=batch_model) as get_batch_model,
+            patch.object(type(run_model), '_get_batch_input_fingerprint', return_value='fingerprint'),
+            patch.object(type(run_model), '_queue_background_processing'),
+        ):
+            run = importer._create_ocr_run(section)
+
+        get_batch_model.assert_called_once_with(require_ocr=True)
+        self.assertEqual(run.ai_model_id, batch_model)
+        self.assertEqual(run.batch_model_id, batch_model)
+
+    def test_batch_exam_run_keeps_using_batch_model_after_progress_reset(self):
+        importer = self.env['aps.exam.paper.import'].create({
+            'name': 'Batch run model persistence',
+            'resource_id': self.resource.id,
+            'question_attachment_id': self._attachment('batch-model-que.pdf').id,
+            'mark_scheme_attachment_id': self._attachment('batch-model-rms.pdf').id,
+            'batch_processing': True,
+        })
+        batch_model = self._batch_model('Persistent Batch Model')
+        run = self.env['aps.ai.run'].create({
+            'import_id': importer.id,
+            'processor_key': 'exam_page_analysis',
+            'batch_requested': True,
+            'batch_model_id': batch_model.id,
+            'ai_model_id': batch_model.id,
+            'requested_by_id': self.env.uid,
+            'state': 'running',
+        })
+        run.write({'ai_model_id': False})
+
+        self.assertEqual(run._get_exam_processing_model(importer), batch_model)
+
+    def test_batch_exam_run_continues_when_progress_state_is_still_queued(self):
+        importer = self.env['aps.exam.paper.import'].create({
+            'name': 'Queued batch run',
+            'resource_id': self.resource.id,
+            'question_attachment_id': self._attachment('queued-batch-que.pdf').id,
+            'mark_scheme_attachment_id': self._attachment('queued-batch-rms.pdf').id,
+        })
+        batch_model = self._batch_model('Queued Batch Model')
+        run = self.env['aps.ai.run'].create({
+            'import_id': importer.id,
+            'processor_key': 'exam_page_analysis',
+            'run_type': 'analysis',
+            'batch_requested': True,
+            'batch_model_id': batch_model.id,
+            'requested_by_id': self.env.uid,
+            'state': 'queued',
+        })
+
+        with (
+            patch.object(type(run), '_write_progress', autospec=True),
+            patch.object(
+                type(run), '_prepare_batch_replay_model', autospec=True,
+                return_value=batch_model,
+            ),
+            patch.object(type(run), '_process_analysis_run', autospec=True) as process,
+        ):
+            run._process_specialised_background(time.perf_counter())
+
+        process.assert_called_once()
 
     def test_crop_bounds_remove_right_and_bottom_margins(self):
         importer = self.env['aps.exam.paper.import'].create({
@@ -1196,6 +1459,33 @@ class TestExamPaperImport(TransactionCase):
                     payload = model._execute_logged_router_call.call_args.args[0]
                     self.assertEqual(payload['max_completion_tokens'], token_limit)
 
+    def test_batch_page_analysis_uses_attachment_reference_instead_of_data_uri(self):
+        job = self.env['aps.exam.paper.import']
+        attachment = self.env['ir.attachment'].create({
+            'name': 'batch-page-analysis.png',
+            'type': 'binary',
+            'datas': base64.b64encode(b'page image'),
+            'mimetype': 'image/png',
+        })
+        page = self.env['aps.exam.paper.page'].new({
+            'document_type': 'question',
+            'page_number': 1,
+            'width': 1000,
+            'height': 1500,
+            'attachment_id': attachment.id,
+        })
+        model = self._batch_model('Batch Page Image Model').with_context(
+            aps_ai_batch_run_id=123,
+        )
+
+        message = job._page_analysis_user_message(model, page)
+
+        self.assertEqual(
+            message['content'][0]['image_url']['url'],
+            'aps-ai-attachment://%s' % attachment.id,
+        )
+        self.assertNotIn('data:', message['content'][0]['image_url']['url'])
+
     def test_question_page_refinement_reuses_cacheable_image_first_prefix(self):
         job = self.env['aps.exam.paper.import']
         page = MagicMock()
@@ -1384,6 +1674,51 @@ class TestExamPaperImport(TransactionCase):
         self.assertEqual(page.ai_state, 'complete')
         self.assertEqual(page.ai_response, response)
         self.assertIn('Refinement provider unavailable', page.error_message)
+
+    def test_page_analysis_does_not_run_section_detection_when_all_question_pages_fail(self):
+        job = self.env['aps.exam.paper.import'].create({
+            'name': 'Failed page analysis', 'resource_id': self.resource.id,
+            'question_attachment_id': self._attachment('failed-analysis-que.pdf').id,
+            'mark_scheme_attachment_id': self._attachment('failed-analysis-rms.pdf').id,
+        })
+        page_image = self.env['ir.attachment'].create({
+            'name': 'failed-analysis-page.png', 'type': 'binary', 'datas': 'aGVsbG8=',
+            'mimetype': 'image/png',
+        })
+        page = self.env['aps.exam.paper.page'].create({
+            'import_id': job.id, 'document_type': 'question', 'page_number': 1,
+            'render_dpi': 150, 'attachment_id': page_image.id,
+        })
+        run = self.env['aps.ai.run'].create({
+            'import_id': job.id,
+            'page_ids': [(6, 0, page.ids)],
+            'processor_key': 'exam_page_analysis',
+            'requested_by_id': self.env.user.id,
+            'state': 'queued',
+            'status_message': 'Queued page analysis...',
+        })
+
+        with (
+            patch.object(
+                type(job), '_analyse_page_image',
+                side_effect=UserError('Provider rejected the image URL'),
+            ),
+            patch.object(type(job), '_build_sections_from_page_analysis') as build_sections,
+            patch.object(
+                type(run), '_write_progress', autospec=True,
+                side_effect=lambda record, values: record.write(values),
+            ),
+            patch.object(type(run), '_commit_background_work'),
+        ):
+            run._process_analysis_run(job, False, 0)
+
+        build_sections.assert_not_called()
+        self.assertEqual(page.ai_state, 'failed')
+        self.assertIn('Provider rejected the image URL', page.error_message)
+        self.assertEqual(run.state, 'failed')
+        self.assertEqual(run.status_message, 'Completed with failures.')
+        self.assertEqual(run.result_message, '0 of 1 rendered page(s) analysed; 1 failed.')
+        self.assertIn('Provider rejected the image URL', job.error_message)
 
     def test_page_analysis_persists_footer_metadata_and_clears_unreadable_values(self):
         job = self.env['aps.exam.paper.import'].create({
@@ -2619,6 +2954,33 @@ class TestExamPaperImport(TransactionCase):
         self.assertIn('immediately to its left in the middle column', mark_scheme_prompt)
         self.assertIn('original acronym in parentheses', mark_scheme_prompt)
         self.assertIn('Leave ambiguous acronyms unchanged', mark_scheme_prompt)
+
+    def test_batch_ocr_uses_attachment_references_instead_of_data_uris(self):
+        job = self.env['aps.exam.paper.import']
+        attachment = self.env['ir.attachment'].create({
+            'name': 'batch-ocr-image.png',
+            'type': 'binary',
+            'datas': base64.b64encode(b'ocr image'),
+            'mimetype': 'image/png',
+        })
+        model = MagicMock()
+        model.env.context = {'aps_ai_batch_run_id': 123}
+        model.model_key = 'test-model'
+        model.max_completion_tokens = 2400
+        model._execute_logged_router_call.return_value = {'response_json': {}}
+        model._extract_message_content.return_value = 'OCR result'
+
+        self.assertEqual(job._ocr_images(model, [attachment], 'question'), 'OCR result')
+
+        payload = model._execute_logged_router_call.call_args.args[0]
+        image_item = next(
+            item for item in payload['messages'][1]['content']
+            if item['type'] == 'image_url'
+        )
+        self.assertEqual(
+            image_item['image_url']['url'],
+            'aps-ai-attachment://%s' % attachment.id,
+        )
 
     def test_section_image_extraction_accepts_h1_attributes(self):
         importer = self.env['aps.exam.paper.import'].create({

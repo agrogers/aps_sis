@@ -146,6 +146,7 @@ class APSAIFeedbackStorageMixin(models.AbstractModel):
         model = model_service.browse(model_id).exists() if model_id else model_service.browse()
         if (
             not model
+            or model.is_batch_only
             or not model.supports_vision
             or not model.supports_ocr
             or not model.enabled
@@ -1468,6 +1469,33 @@ class APSAIFeedbackStorageMixin(models.AbstractModel):
 
     def _generate_ai_feedback_result(self, ai_run=None):
         self.ensure_one()
+        if ai_run and ai_run.batch_requested:
+            if self._uses_sample_comparison() or self._uses_sample_scaling():
+                raise UserError(_(
+                    'Batch Queue is not available for sample comparison or sample scaling workflows.'
+                ))
+            model = ai_run.batch_model_id
+            if not model or not model.exists() or not model.supports_batch:
+                raise UserError(_('The batch-capable AI model for this run is no longer available.'))
+            call_logs = self.env['aps.ai.call.log'].sudo().search([
+                ('batch_run_model', '=', ai_run._name),
+                ('batch_run_id', '=', ai_run.id),
+                ('state', '=', 'success'),
+                ('batch_disposition', '=', 'pending'),
+            ], order='id asc')
+            replay_cursor = [0]
+            replayed_log_ids = []
+            batch_context = {
+                'aps_ai_batch_run_model': ai_run._name,
+                'aps_ai_batch_run_id': ai_run.id,
+                'aps_ai_batch_replay_log_ids': call_logs.ids,
+                'aps_ai_batch_replay_cursor': replay_cursor,
+                'aps_ai_batch_replayed_log_ids': replayed_log_ids,
+            }
+            record = self.with_user(ai_run.requested_by_id).with_context(**batch_context)
+            model = model.with_user(ai_run.requested_by_id).with_context(**batch_context)
+            return model._run_feedback(record, ai_run=ai_run)
+
         if self._uses_sample_comparison():
             return self._generate_sample_comparison_feedback(ai_run=ai_run)
         if self._uses_sample_scaling():

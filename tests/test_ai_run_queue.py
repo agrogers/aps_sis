@@ -1,5 +1,6 @@
 import base64
 from datetime import datetime
+from unittest.mock import patch
 
 from odoo.modules.registry import Registry
 from odoo.tests.common import TransactionCase
@@ -33,6 +34,38 @@ class TestAutomaticAiRunQueue(TransactionCase):
             }
             for index, task in enumerate(tasks, 1)
         ])
+
+    def _create_batch_model(self):
+        provider = self.env['aps.ai.provider'].create({
+            'name': 'Batch marking test provider',
+            'api_base_url': 'https://openrouter.ai/api/v1',
+        })
+        return self.env['aps.ai.model'].create({
+            'name': 'Batch marking test model',
+            'model_key': 'test/batch-marking',
+            'provider_id': provider.id,
+            'supports_batch': True,
+        })
+
+    def _create_batch_success_log(self, model, run_id):
+        call_log = model._create_call_log(
+            request_type='submission_feedback',
+            endpoint='https://openrouter.ai/api/v1/chat/completions',
+            request_payload='{}',
+            response_text='{"choices":[]}',
+            prompt_tokens=1,
+            completion_tokens=1,
+            estimated_cost=0.0,
+            duration_ms=1,
+            state='success',
+        )
+        call_log.write({
+            'batch_run_model': 'aps.ai.run',
+            'batch_run_id': run_id,
+            'batch_request_hash': 'test-request-hash',
+            'batch_disposition': 'pending',
+        })
+        return call_log
 
     def test_cron_queues_candidates_on_shared_dispatcher(self):
         submissions = self._create_submissions(21)
@@ -138,6 +171,254 @@ class TestAutomaticAiRunQueue(TransactionCase):
             action['domain'],
             [('submission_id', '=', submission.id), ('id', '!=', runs[0].id)],
         )
+
+    def test_batch_fingerprint_changes_when_marking_input_changes(self):
+        submission = self._create_submissions(1)
+        model = self._create_batch_model()
+
+        original = submission._get_ai_batch_marking_fingerprint(model)
+        submission.write({'answer': '<p>Edited student answer.</p>'})
+
+        self.assertNotEqual(
+            original,
+            submission._get_ai_batch_marking_fingerprint(model),
+        )
+
+    def test_batch_queue_action_creates_manual_batch_run(self):
+        self.resource.write({
+            'question': '<p>What is 1 + 1?</p>',
+            'has_question': 'yes',
+            'ai_use_question': True,
+        })
+        if not self.env['aps.teacher'].search([
+            ('partner_id', '=', self.env.user.partner_id.id),
+        ], limit=1):
+            self.env['aps.teacher'].create({
+                'partner_id': self.env.user.partner_id.id,
+            })
+        submission = self._create_submissions(1)
+        model = self._create_batch_model()
+        run_model = self.env['aps.ai.run']
+
+        with patch.object(type(run_model), '_queue_background_processing', autospec=True):
+            action = submission.action_batch_queue()
+
+        run = run_model.search([('submission_id', '=', submission.id)], limit=1)
+        self.assertEqual(action['tag'], 'display_notification')
+        self.assertEqual(action['params']['run_id'], run.id)
+        self.assertEqual(run.state, 'queued')
+        self.assertTrue(run.batch_requested)
+        self.assertEqual(run.batch_model_id, model)
+        self.assertEqual(run.request_origin, 'manual')
+
+    def test_batch_queue_accepts_image_submission_with_vision_model(self):
+        self.resource.write({
+            'question': '<p>What is shown?</p>',
+            'has_question': 'yes',
+            'ai_use_question': True,
+        })
+        if not self.env['aps.teacher'].search([
+            ('partner_id', '=', self.env.user.partner_id.id),
+        ], limit=1):
+            self.env['aps.teacher'].create({
+                'partner_id': self.env.user.partner_id.id,
+            })
+        submission = self._create_submissions(1)
+        submission.answer = (
+            '<p>My answer is in this picture.</p>'
+            '<p><img src="/web/image/1"></p>'
+        )
+        text_model = self._create_batch_model()
+        vision_model = self.env['aps.ai.model'].create({
+            'name': 'Vision batch marking test model',
+            'model_key': 'test/vision-batch-marking',
+            'provider_id': text_model.provider_id.id,
+            'supports_batch': True,
+            'supports_vision': True,
+            'priority': text_model.priority + 1,
+        })
+
+        with patch.object(type(self.env['aps.ai.run']), '_queue_background_processing', autospec=True):
+            action = submission.action_batch_queue()
+
+        run = self.env['aps.ai.run'].browse(action['params']['run_id'])
+        self.assertTrue(run.batch_requested)
+        self.assertEqual(run.batch_model_id, vision_model)
+
+    def _create_failed_batch_retry_case(self):
+        self.resource.write({
+            'question': '<p>What is 1 + 1?</p>',
+            'has_question': 'yes',
+            'ai_use_question': True,
+        })
+        requester = self.env['res.users'].sudo().create({
+            'name': 'Batch Retry Requester',
+            'login': 'batch-retry-requester',
+            'active': True,
+            'groups_id': [(6, 0, [self.env.ref('base.group_system').id])],
+        })
+        if not self.env['aps.teacher'].search([
+            ('partner_id', '=', requester.partner_id.id),
+        ], limit=1):
+            self.env['aps.teacher'].create({
+                'partner_id': requester.partner_id.id,
+            })
+        submission = self._create_submissions(1)
+        model = self._create_batch_model()
+        run = self.env['aps.ai.run'].create({
+            'submission_id': submission.id,
+            'requested_by_id': requester.id,
+            'state': 'failed',
+            'batch_requested': True,
+            'batch_model_id': model.id,
+            'batch_input_fingerprint': submission._get_ai_batch_marking_fingerprint(model),
+        })
+        batch = self.env['aps.ai.batch'].create({
+            'provider_id': model.provider_id.id,
+            'model_id': model.id,
+            'model_key': model.model_key,
+            'endpoint': '/v1/chat/completions',
+            'state': 'failed',
+            'retryable': True,
+            'request_count': 1,
+        })
+        call_log = model._create_call_log(
+            request_type='submission_feedback',
+            endpoint='https://openrouter.ai/api/v1/chat/completions',
+            request_payload='{"messages":[]}',
+            response_text=False,
+            prompt_tokens=0,
+            completion_tokens=0,
+            estimated_cost=0.0,
+            duration_ms=0,
+            related_record=submission,
+            state='error',
+        )
+        call_log.write({
+            'batch_id': batch.id,
+            'batch_custom_id': 'request-retry-test',
+            'batch_run_model': run._name,
+            'batch_run_id': run.id,
+            'batch_disposition': 'error',
+        })
+        return submission, run, batch, call_log
+
+    def test_failed_batch_retry_creates_fresh_run_and_preserves_audit(self):
+        submission, failed_run, batch, failed_log = self._create_failed_batch_retry_case()
+        self.assertTrue(failed_run._is_batch_request_current())
+        self.assertEqual(failed_log.batch_run_model, failed_run._name)
+        self.assertEqual(failed_log.batch_run_id, failed_run.id)
+        self.assertEqual(submission.state, 'submitted')
+        self.assertTrue(failed_run.batch_model_id)
+        self.assertTrue(failed_run.requested_by_id.active)
+        self.assertEqual(batch.retryable_call_count, 1)
+        self.assertFalse(self.env['aps.ai.run'].search([
+            ('submission_id', '=', submission.id),
+            ('processor_key', '=', 'standard'),
+            ('state', 'in', ('queued', 'running', 'awaiting_batch')),
+        ]))
+
+        with patch.object(type(failed_run), '_queue_background_processing', autospec=True):
+            action = batch.action_retry_failed()
+
+        self.assertEqual(action['params']['type'], 'success')
+        retried_runs = self.env['aps.ai.run'].search([
+            ('submission_id', '=', submission.id),
+            ('id', '!=', failed_run.id),
+        ])
+        self.assertEqual(len(retried_runs), 1)
+        retried_run = retried_runs
+        self.assertNotEqual(retried_run, failed_run)
+        self.assertEqual(retried_run.state, 'queued')
+        self.assertTrue(retried_run.batch_requested)
+        self.assertEqual(failed_run.state, 'failed')
+        self.assertEqual(batch.state, 'failed')
+        self.assertEqual(failed_log.state, 'error')
+        self.assertEqual(failed_log.batch_id, batch)
+        self.assertEqual(failed_log.batch_disposition, 'retry_queued')
+        self.assertEqual(batch.retryable_call_count, 0)
+
+    def test_failed_batch_retry_skips_changed_submission(self):
+        submission, failed_run, batch, failed_log = self._create_failed_batch_retry_case()
+        submission.write({'answer': '<p>Changed after the failed request.</p>'})
+
+        action = batch.action_retry_failed()
+
+        self.assertEqual(action['params']['type'], 'warning')
+        self.assertEqual(failed_run.state, 'failed')
+        self.assertEqual(batch.state, 'failed')
+        self.assertEqual(failed_log.state, 'error')
+        self.assertEqual(failed_log.batch_disposition, 'ignored_stale')
+        self.assertEqual(batch.retryable_call_count, 0)
+        self.assertEqual(
+            self.env['aps.ai.run'].search_count([('submission_id', '=', submission.id)]),
+            1,
+        )
+
+    def test_batch_result_resumes_run_only_when_submission_is_unchanged(self):
+        submission = self._create_submissions(1)
+        model = self._create_batch_model()
+        fingerprint = submission._get_ai_batch_marking_fingerprint(model)
+        run = self.env['aps.ai.run'].create({
+            'submission_id': submission.id,
+            'requested_by_id': self.env.user.id,
+            'state': 'awaiting_batch',
+            'batch_requested': True,
+            'batch_model_id': model.id,
+            'batch_input_fingerprint': fingerprint,
+        })
+        call_log = self._create_batch_success_log(model, run.id)
+        run.write({'batch_waiting_log_id': call_log.id})
+
+        with patch.object(type(run), '_queue_background_processing', autospec=True) as enqueue:
+            self.assertTrue(run._on_ai_batch_result_received(call_log))
+
+        self.assertEqual(run.state, 'queued')
+        enqueue.assert_called_once_with(run)
+
+    def test_stale_batch_result_is_retained_but_not_resumed(self):
+        submission = self._create_submissions(1)
+        model = self._create_batch_model()
+        fingerprint = submission._get_ai_batch_marking_fingerprint(model)
+        run = self.env['aps.ai.run'].create({
+            'submission_id': submission.id,
+            'requested_by_id': self.env.user.id,
+            'state': 'awaiting_batch',
+            'batch_requested': True,
+            'batch_model_id': model.id,
+            'batch_input_fingerprint': fingerprint,
+        })
+        call_log = self._create_batch_success_log(model, run.id)
+        run.write({'batch_waiting_log_id': call_log.id})
+        submission.write({'answer': '<p>Changed after the request.</p>'})
+
+        with patch.object(type(run), '_queue_background_processing', autospec=True) as enqueue:
+            self.assertFalse(run._on_ai_batch_result_received(call_log))
+
+        self.assertEqual(run.state, 'skipped')
+        self.assertEqual(call_log.state, 'success')
+        self.assertEqual(call_log.batch_disposition, 'ignored_stale')
+        enqueue.assert_not_called()
+
+    def test_superseding_batch_run_retains_submitted_result_for_audit(self):
+        submission = self._create_submissions(1)
+        model = self._create_batch_model()
+        run = self.env['aps.ai.run'].create({
+            'submission_id': submission.id,
+            'requested_by_id': self.env.user.id,
+            'state': 'awaiting_batch',
+            'batch_requested': True,
+            'batch_model_id': model.id,
+            'batch_input_fingerprint': submission._get_ai_batch_marking_fingerprint(model),
+        })
+        call_log = self._create_batch_success_log(model, run.id)
+        run.write({'batch_waiting_log_id': call_log.id})
+
+        run._supersede_batch_run()
+
+        self.assertEqual(run.state, 'skipped')
+        self.assertEqual(call_log.state, 'success')
+        self.assertEqual(call_log.batch_disposition, 'ignored_superseded')
 
     def test_run_fails_before_dispatch_when_question_and_model_answer_are_image_only(self):
         resource = self.env['aps.resources'].create({

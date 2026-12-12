@@ -153,7 +153,7 @@ class APSResource(models.Model):
     ai_model_id = fields.Many2one(
         'aps.ai.model',
         string='AI Model',
-        domain=[('enabled', '=', True)],
+        domain=[('enabled', '=', True), ('model_key', 'not ilike', '%:batch')],
         help='If set, this model is used for AI generation for this resource and its submissions. Leave empty to use the normal enabled-model fallback order.',
     )
     ai_model_ids = fields.Many2many(
@@ -162,7 +162,7 @@ class APSResource(models.Model):
         'resource_id',
         'model_id',
         string='AI Models',
-        domain=[('enabled', '=', True)],
+        domain=[('enabled', '=', True), ('model_key', 'not ilike', '%:batch')],
         help=(
             'Select one or more AI models for this resource. '
             'When multiple models are selected they all run simultaneously and '
@@ -297,18 +297,18 @@ class APSResource(models.Model):
         string='Tags',
         help=(
             'OCR Required queues background OCR for submitted image answers and places '
-            'transcriptions in collapsible sections near their images. OCR Required Primary '
+            'transcriptions in collapsible sections near their images. OCR Required Visible '
             'instead places transcriptions at the top of the answer and uses that text, '
             'without the images, for AI marking. Neither tag triggers submission OCR for '
             'freeform scanned-exam assessment.'
         ),
     )
 
-    def _get_ocr_required_primary_tag(self, create=False):
+    def _get_ocr_required_visible_tag(self, create=False):
         tag_model = self.env['aps.resource.tags']
-        tag = tag_model.search([('name', '=ilike', 'OCR Required Primary')], limit=1)
+        tag = tag_model.search([('name', '=ilike', 'OCR Required Visible')], limit=1)
         if not tag and create:
-            tag = tag_model.create({'name': 'OCR Required Primary'})
+            tag = tag_model.create({'name': 'OCR Required Visible'})
         return tag
 
     task_ids = fields.One2many('aps.resource.task', 'resource_id', string='Tasks')
@@ -640,7 +640,7 @@ class APSResource(models.Model):
 
     @api.onchange('ai_targeted_feedback')
     def _onchange_ai_targeted_feedback_add_ocr_tag(self):
-        tag = self._get_ocr_required_primary_tag()
+        tag = self._get_ocr_required_visible_tag()
         if not tag:
             return
         for record in self.filtered('ai_targeted_feedback'):

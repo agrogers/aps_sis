@@ -146,11 +146,15 @@ class APSResourceMassUpdateWizard(models.TransientModel):
     update_ai_instructions = fields.Boolean(string='AI Instructions')
     ai_instructions_value = fields.Html(string='Value')
     update_ai_model_id = fields.Boolean(string='AI Model')
-    ai_model_id_value = fields.Many2one('aps.ai.model', string='Value', domain=[('enabled', '=', True)])
+    ai_model_id_value = fields.Many2one(
+        'aps.ai.model',
+        string='Value',
+        domain=[('enabled', '=', True), ('model_key', 'not ilike', '%:batch')],
+    )
     update_ai_model_ids = fields.Boolean(string='AI Models')
     ai_model_ids_value = fields.Many2many(
         'aps.ai.model', 'aps_mass_update_ai_model_rel', 'wizard_id', 'model_id',
-        string='Value', domain=[('enabled', '=', True)],
+        string='Value', domain=[('enabled', '=', True), ('model_key', 'not ilike', '%:batch')],
     )
     update_ai_prompt_ids = fields.Boolean(string='AI Prompts')
     ai_prompt_ids_value = fields.Many2many(

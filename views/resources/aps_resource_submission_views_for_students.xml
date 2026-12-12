@@ -252,6 +252,12 @@
                                             class="btn-secondary"
                                             groups="aps_sis.group_aps_teacher"
                                             invisible="not is_current_user_faculty or state != 'submitted' or ai_action in ['none','manual']"/>
+                                    <button name="action_batch_queue"
+                                            string="Batch Queue"
+                                            type="object"
+                                            class="btn-secondary"
+                                            groups="aps_sis.group_aps_teacher"
+                                            invisible="not is_current_user_faculty or state != 'submitted' or ai_action in ['none','manual','mark_scanned_exam']"/>
                                 </div>
                             </div>
 
@@ -260,7 +266,7 @@
                             <field name="model_answer" nolabel="1" placeholder="Model answer for this submission."/>
                         </page>
                         <page string="Question" name="question_page" class="default-page tab-with-icon question-tab" invisible="has_question == 'no' or has_question == 'hidden'">
-                            <field name="show_answer_and_question_side_by_side" widget="boolean_toggle"/>
+                            <field name="show_answer_and_question_side_by_side" invisible="1"/>
                             <field name="question" nolabel="1" readonly="not is_current_user_faculty"/>
                         </page>
                         <page string="Notes" name="resource_notes_page" class="tab-with-icon notes-tab" invisible="resource_has_notes == 'no' or not resource_notes">

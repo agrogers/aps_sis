@@ -1,29 +1,67 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <templates xml:space="preserve">
     <t t-name="aps_sis.SubmissionModelAnswerDialog">
-        <div class="aps-ai-model-answer-floating"
+        <div t-att-class="state.isCollapsed
+                          ? 'aps-ai-model-answer-floating is-collapsed'
+                          : 'aps-ai-model-answer-floating'"
              role="dialog"
              aria-modal="false"
-             aria-label="Model Answer"
+             aria-label="Question Info"
              t-att-style="savedLayoutStyle"
+             t-on-dblclick="onDialogDoubleClick"
              t-ref="dialog">
             <div class="aps-ai-model-answer-floating-header"
                  t-on-pointerdown="onDragStart"
                  t-on-pointermove="onDragMove"
                  t-on-pointerup="onDragEnd"
                  t-on-pointercancel="onDragEnd">
-                <span class="fw-semibold">Model Answer</span>
-                <button type="button"
-                        class="btn-close"
-                        aria-label="Close model answer"
-                        title="Close model answer"
-                        t-on-click="onClose"/>
+                <div class="aps-ai-question-info-options"
+                     role="radiogroup"
+                     aria-label="Question information">
+                    <label t-foreach="props.sections"
+                           t-as="section"
+                           t-key="section.id"
+                           class="aps-ai-question-info-option">
+                        <input type="radio"
+                               class="form-check-input"
+                               t-att-name="radioGroupName"
+                               t-att-value="section.id"
+                               t-att-checked="activeSectionId === section.id"
+                               t-on-change="onSectionChange"/>
+                        <span t-esc="section.label"></span>
+                    </label>
+                </div>
+                <div class="aps-ai-model-answer-floating-actions">
+                    <button type="button"
+                            class="aps-ai-model-answer-collapse-button"
+                            t-att-aria-label="state.isCollapsed ? 'Expand model answer dialog' : 'Minimize model answer dialog'"
+                            t-att-title="state.isCollapsed ? 'Expand model answer dialog' : 'Minimize model answer dialog'"
+                            t-att-aria-expanded="!state.isCollapsed"
+                            t-on-click="onToggleCollapse">
+                        <i t-att-class="state.isCollapsed ? 'fa fa-window-maximize' : 'fa fa-window-minimize'"
+                           aria-hidden="true"/>
+                    </button>
+                    <button type="button"
+                            class="btn-close"
+                            aria-label="Close model answer"
+                            title="Close model answer"
+                            t-on-click="onClose"/>
+                </div>
             </div>
             <div class="aps-ai-model-answer-floating-body">
                 <div class="aps-ai-model-answer"
                      t-ref="answer"
-                     t-out="modelAnswerMarkup"/>
+                     t-out="activeSectionMarkup"/>
             </div>
+            <button type="button"
+                    class="aps-ai-model-answer-resize-handle-bottom-left"
+                    aria-label="Resize model answer panel from bottom left"
+                    title="Drag or use arrow keys to resize"
+                    t-on-pointerdown="onResizeStart"
+                    t-on-pointermove="onResizeMove"
+                    t-on-pointerup="onResizeEnd"
+                    t-on-pointercancel="onResizeEnd"
+                    t-on-keydown="onResizeKeydown"/>
         </div>
     </t>
 
@@ -56,13 +94,13 @@
                                  title="This submission has AI-generated feedback"
                                  style="width: 24px; height: 24px;"/>
                             <span>Feedback</span>
-                            <button t-if="canShowModelAnswer"
+                            <button t-if="canShowQuestionInfo"
                                     type="button"
                                     class="btn btn-sm btn-outline-primary ms-auto text-nowrap"
-                                    aria-label="Open model answer"
-                                    title="Open model answer"
-                                    t-on-click="onModelAnswerClick">
-                                Model Answer
+                                    aria-label="Open question information"
+                                    title="Question Info..."
+                                    t-on-click="onQuestionInfoClick">
+                                Question Info...
                             </button>
                         </div>
                         <div class="aps-ai-feedback-body">
@@ -100,9 +138,9 @@
             <t t-else="">
                 <t t-out="feedbackMarkup"/>
             </t>
-            <SubmissionModelAnswerDialog t-if="state.modelAnswerDialogOpen"
-                                         modelAnswer="props.record.data.model_answer"
-                                         onClose.bind="onModelAnswerDialogClose"/>
+            <SubmissionModelAnswerDialog t-if="state.questionInfoDialogOpen &amp;&amp; canShowQuestionInfo"
+                                         sections="questionInfoSections"
+                                         onClose.bind="onQuestionInfoDialogClose"/>
         </div>
     </t>
 </templates>

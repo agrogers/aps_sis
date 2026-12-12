@@ -404,6 +404,12 @@
                                             class="btn-secondary"
                                             groups="aps_sis.group_aps_teacher"
                                             invisible="not is_current_user_faculty or state != 'submitted' or ai_action in ['none','manual']"/>
+                                    <button name="action_batch_queue"
+                                            string="Batch Queue"
+                                            type="object"
+                                            class="btn-secondary"
+                                            groups="aps_sis.group_aps_teacher"
+                                            invisible="not is_current_user_faculty or state != 'submitted' or ai_action in ['none','manual','mark_scanned_exam']"/>
                                         <button name="action_retry_submission_ocr"
                                             string="Retry OCR"
                                             type="object"
@@ -470,6 +476,12 @@
                                             class="btn-secondary"
                                             groups="aps_sis.group_aps_teacher"
                                             invisible="not is_current_user_faculty or state != 'submitted' or ai_action in ['none','manual']"/>
+                                    <button name="action_batch_queue"
+                                            string="Batch Queue"
+                                            type="object"
+                                            class="btn-secondary"
+                                            groups="aps_sis.group_aps_teacher"
+                                            invisible="not is_current_user_faculty or state != 'submitted' or ai_action in ['none','manual','mark_scanned_exam']"/>
                                 </div>
                             </div>
                         </page>
@@ -480,7 +492,7 @@
                             <field name="model_answer" nolabel="1" placeholder="Notes for this submission." readonly="1"/>
                         </page>
                         <page string="Question" class="tab-with-icon question-tab" name="question_page" invisible="has_question=='no'">
-                            <field name="show_answer_and_question_side_by_side" widget="boolean_toggle"/>
+                            <field name="show_answer_and_question_side_by_side" invisible="1"/>
                             <field name="question" nolabel="1" readonly=""/>
                         </page>
                     </notebook>
