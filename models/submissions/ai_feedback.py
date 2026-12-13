@@ -21,6 +21,7 @@ _AUTO_MARK_ENABLED_ACTIONS = (
 )
 _AUTO_MARK_MAX_ATTEMPTS = 3
 _AUI_SKIP_CHANNEL_FORWARD_CTX = 'aui_skip_channel_forward'
+_SKIP_AUTO_AI_MARKING_CTX = 'aps_skip_auto_ai_marking'
 _SKIP_SUBMISSION_OCR_CTX = 'aps_skip_submission_ocr'
 _FREEFORM_ASSESSMENT_ACTION = 'mark_scanned_exam'
 _FREEFORM_TOC_PLACEHOLDER = (
@@ -57,6 +58,7 @@ class APSResourceSubmissionAIFeedback(models.Model):
             ('idle', 'Idle'),
             ('pending', 'Pending'),
             ('running', 'Running'),
+            ('awaiting_batch', 'Waiting for Batch'),
             ('retry', 'Retry Scheduled'),
             ('completed', 'Completed'),
             ('failed', 'Failed'),
@@ -187,7 +189,8 @@ class APSResourceSubmissionAIFeedback(models.Model):
             for submission in self:
                 submission._queue_submission_answer_ocr()
         if state_changed:
-            self._queue_auto_ai_marking_after_submit()
+            if not self.env.context.get(_SKIP_AUTO_AI_MARKING_CTX):
+                self._queue_auto_ai_marking_after_submit()
             self.filtered(lambda rec: rec.state != 'submitted')._reset_auto_ai_marking_state()
         return result
 
@@ -804,7 +807,9 @@ class APSResourceSubmissionAIFeedback(models.Model):
                 or 'feedback' in record.submission_ocr_deferred_actions
             ):
                 continue
-            if record.ai_last_model_id or record.ai_auto_mark_state in ('pending', 'running', 'retry', 'completed'):
+            if record.ai_last_model_id or record.ai_auto_mark_state in (
+                'pending', 'running', 'awaiting_batch', 'retry', 'completed',
+            ):
                 continue
             if record._get_ai_context_content_status(
                 record._get_ai_marking_student_answer_html(),
@@ -1078,6 +1083,7 @@ class APSResourceSubmissionAIFeedback(models.Model):
 
     def _start_ai_marking_background_run(
         self, request_origin='manual', attempt_number=0, queued_for_dispatch=False,
+        batch_model=False, batch_input_fingerprint=False,
     ):
         self.ensure_one()
         if self._has_pending_submission_ocr():
@@ -1086,7 +1092,7 @@ class APSResourceSubmissionAIFeedback(models.Model):
         if active_run:
             return active_run, False
 
-        run = self.env['aps.ai.run'].sudo().create({
+        run_values = {
             'submission_id': self.id,
             'requested_by_id': self._get_ai_run_requested_by_id(request_origin),
             'state': 'queued',
@@ -1095,7 +1101,14 @@ class APSResourceSubmissionAIFeedback(models.Model):
             'attempt_number': attempt_number or 0,
             'queued_for_dispatch': queued_for_dispatch,
             'override_model_id': self.ai_override_model_id.id if self.ai_override_model_id else False,
-        })
+        }
+        if batch_model:
+            run_values.update({
+                'batch_requested': True,
+                'batch_model_id': batch_model.id,
+                'batch_input_fingerprint': batch_input_fingerprint,
+            })
+        run = self.env['aps.ai.run'].sudo().create(run_values)
         if queued_for_dispatch:
             run._assign_ai_queue_metadata()
         if request_origin == 'automatic':
@@ -1119,10 +1132,40 @@ class APSResourceSubmissionAIFeedback(models.Model):
             return False
 
         attempt_number = (self.ai_auto_mark_attempt_count or 0) + 1
+        batch_model = False
+        previous_run = self.ai_auto_mark_run_id
+        if previous_run and previous_run.batch_requested:
+            batch_model = previous_run.batch_model_id
+            if (
+                not batch_model
+                or not batch_model.enabled
+                or not batch_model.provider_id.enabled
+                or not batch_model.supports_batch
+                or not batch_model.provider_id._is_openrouter()
+            ):
+                ai_model = self.env['aps.ai.model']
+                feedback_context = self._build_ai_feedback_ctx(include_reasoning=True)
+                batch_model = ai_model._get_batch_generation_candidate(
+                    require_vision=ai_model._feedback_context_requires_vision(feedback_context),
+                )
+                if not batch_model:
+                    self.sudo().write({
+                        'ai_auto_mark_state': 'failed',
+                        'ai_auto_mark_last_error': _(
+                            'No enabled OpenRouter Batch model is available for this retry.'
+                        ),
+                        'ai_auto_mark_run_id': previous_run.id,
+                    })
+                    return False
         run, created = self._start_ai_marking_background_run(
             request_origin='automatic',
             attempt_number=attempt_number,
             queued_for_dispatch=True,
+            batch_model=batch_model,
+            batch_input_fingerprint=(
+                self._get_ai_batch_marking_fingerprint(batch_model)
+                if batch_model else False
+            ),
         )
         if not created:
             return run
@@ -1132,6 +1175,81 @@ class APSResourceSubmissionAIFeedback(models.Model):
             'ai_auto_mark_last_error': False,
         })
         return run
+
+    def _queue_imported_submission_for_batch_marking(self, batch_model):
+        self.ensure_one()
+        if not self._is_auto_ai_marking_enabled():
+            raise UserError(_('Automatic AI marking is not enabled for this submission.'))
+        if self.ai_action in ('none', 'manual', 'mark_scanned_exam'):
+            raise UserError(_('This submission does not use a batch-supported marking action.'))
+        if self._answer_requires_ocr() or self._has_pending_submission_ocr():
+            raise UserError(_('Required OCR must finish before this answer can be batch-marked.'))
+        if self._get_ai_context_content_status(
+            self._get_ai_marking_student_answer_html(),
+            student_answer=True,
+        ) == 'absent':
+            raise UserError(_('The imported answer does not contain content to mark.'))
+        preflight = self._get_ai_marking_content_preflight()
+        if preflight:
+            raise UserError(
+                preflight.get('error_text')
+                or _('This submission does not have enough marking context for AI marking.')
+            )
+        if self._uses_sample_comparison() or self._uses_sample_scaling():
+            raise UserError(_(
+                'Batch marking is not available for sample comparison or sample scaling workflows.'
+            ))
+        if (
+            not batch_model
+            or not batch_model.enabled
+            or not batch_model.provider_id.enabled
+            or not batch_model.supports_batch
+            or not batch_model.provider_id._is_openrouter()
+        ):
+            raise UserError(_('The selected OpenRouter Batch model is no longer available.'))
+
+        ai_model = self.env['aps.ai.model']
+        feedback_context = self._build_ai_feedback_ctx(include_reasoning=True)
+        if (
+            ai_model._feedback_context_requires_vision(feedback_context)
+            and not batch_model.supports_vision
+        ):
+            raise UserError(_('The selected Batch model does not support vision for this answer.'))
+
+        active_run = self._get_active_ai_run()
+        if active_run:
+            return False, _(
+                'An AI marking run is already active for this submission (run %s).'
+            ) % active_run.id
+
+        self.sudo().write({
+            'ai_last_model_id': False,
+            'ai_last_prompt_tokens': 0,
+            'ai_last_completion_tokens': 0,
+            'ai_last_estimated_cost': 0.0,
+            'ai_auto_mark_state': 'pending',
+            'ai_auto_mark_attempt_count': 0,
+            'ai_auto_mark_last_error': False,
+            'ai_auto_mark_run_id': False,
+        })
+        attempt_number = 1
+        run, created = self._start_ai_marking_background_run(
+            request_origin='automatic',
+            attempt_number=attempt_number,
+            queued_for_dispatch=True,
+            batch_model=batch_model,
+            batch_input_fingerprint=self._get_ai_batch_marking_fingerprint(batch_model),
+        )
+        if not created:
+            return False, _(
+                'An AI marking run is already active for this submission (run %s).'
+            ) % run.id
+        self.sudo().write({
+            'ai_auto_mark_state': 'pending',
+            'ai_auto_mark_attempt_count': attempt_number,
+            'ai_auto_mark_last_error': False,
+        })
+        return run, False
 
     def action_requeue_auto_ai_marking(self):
         self.ensure_one()
@@ -1179,10 +1297,10 @@ class APSResourceSubmissionAIFeedback(models.Model):
     def cron_process_auto_ai_marking(self):
         submissions = self.search([
             ('state', '=', 'submitted'),
-            ('ai_auto_mark_state', 'in', ('pending', 'retry', 'running')),
+            ('ai_auto_mark_state', 'in', ('pending', 'retry', 'running', 'awaiting_batch')),
             '|',
             ('ai_auto_mark_run_id', '=', False),
-            ('ai_auto_mark_run_id.state', 'not in', ('queued', 'running')),
+            ('ai_auto_mark_run_id.state', 'not in', ('queued', 'running', 'awaiting_batch')),
         ], order='write_date asc, id asc')
         for submission in submissions:
             try:
@@ -1207,7 +1325,11 @@ class APSResourceSubmissionAIFeedback(models.Model):
 
         active_run = self._get_active_ai_run()
         if active_run:
-            expected_state = 'running' if active_run.state == 'running' else 'pending'
+            expected_state = (
+                'awaiting_batch'
+                if active_run.state == 'awaiting_batch'
+                else 'running' if active_run.state == 'running' else 'pending'
+            )
             if self.ai_auto_mark_state != expected_state or self.ai_auto_mark_run_id != active_run:
                 self.sudo().write({
                     'ai_auto_mark_state': expected_state,

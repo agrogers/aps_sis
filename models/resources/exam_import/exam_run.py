@@ -242,7 +242,6 @@ class APSExamPaperImportRun(models.Model):
             aps_ai_batch_run_id=self.id,
             aps_ai_batch_run_model=self._name,
             aps_ai_batch_replay_log_ids=logs.ids,
-            aps_ai_batch_replay_cursor=[0],
             aps_ai_batch_replayed_log_ids=[],
         )
 

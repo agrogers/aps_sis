@@ -444,11 +444,17 @@
                                 <summary>Student Answer (Editable)</summary>
                                 <field name="answer" nolabel="1"/>
                             </details>
-                            <div class="d-flex justify-content-end mt-2">
+                            <div class="d-flex flex-column align-items-end mt-2">
                                 <button name="action_import_student_answers"
                                         string="Import Student Answers"
                                         type="object"
                                         class="btn-primary"
+                                        groups="aps_sis.group_aps_teacher"
+                                        invisible="not can_import_student_answers"/>
+                                <button name="action_batch_import_student_answers"
+                                        string="Batch Import Answers"
+                                        type="object"
+                                        class="btn-secondary"
                                         groups="aps_sis.group_aps_teacher"
                                         invisible="not can_import_student_answers"/>
                             </div>

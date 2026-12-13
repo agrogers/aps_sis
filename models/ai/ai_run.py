@@ -297,6 +297,14 @@ class APSAIRun(models.Model):
                 ),
                 'error_message': False,
             })
+            if (
+                self.request_origin == 'automatic'
+                and self.submission_id.exists()
+                and self.submission_id.ai_auto_mark_run_id == self
+            ):
+                self.submission_id.sudo().write({
+                    'ai_auto_mark_state': 'awaiting_batch',
+                })
         except Exception as exc:
             from .utils import _exception_to_text
             error_text = _exception_to_text(exc)
@@ -507,6 +515,8 @@ class APSAIRun(models.Model):
             'error_message': error,
             'finished_at': fields.Datetime.now(),
         })
+        if self.request_origin == 'automatic' and self.submission_id.exists():
+            self.submission_id.sudo()._handle_auto_ai_run_failure(self, error)
         return True
 
     def _retry_failed_batch_request(self, call_log):
@@ -630,6 +640,12 @@ class APSAIRun(models.Model):
             'status_message': reason,
             'finished_at': fields.Datetime.now(),
         })
+        if self.request_origin == 'automatic' and self.submission_id.exists():
+            self.submission_id.sudo().write({
+                'ai_auto_mark_state': 'failed',
+                'ai_auto_mark_last_error': reason,
+                'ai_auto_mark_run_id': self.id,
+            })
 
     def _set_batch_log_disposition(self, disposition, reason):
         self.ensure_one()

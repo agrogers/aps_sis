@@ -11,6 +11,8 @@ from io import BytesIO
 from lxml import html
 
 from odoo import _, api, fields, models
+from odoo.addons.aps_ai.models.batch_image_utils import BATCH_IMAGE_ATTACHMENT_PREFIX
+from odoo.addons.aps_ai.models.exceptions import APSAIBatchQueued
 from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.tools import is_html_empty
 
@@ -38,6 +40,12 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
             )
 
     def action_import_student_answers(self):
+        return self._action_import_student_answers(batch_requested=False)
+
+    def action_batch_import_student_answers(self):
+        return self._action_import_student_answers(batch_requested=True)
+
+    def _action_import_student_answers(self, batch_requested=False):
         self.ensure_one()
         if not self._get_current_faculty():
             raise AccessError(_('Only faculty can import exam answers.'))
@@ -57,6 +65,7 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
         )
         preflight_error = False
         model = False
+        batch_model = False
 
         if not resource_id_mode and len(imports) != 1:
             preflight_error = _(
@@ -64,6 +73,22 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
             ) % len(imports)
         elif not image_tags:
             preflight_error = _('No embedded images were found in the Answer HTML.')
+        elif batch_requested:
+            batch_model = self.env['aps.ai.model']._get_batch_generation_candidate(
+                require_vision=True,
+            )
+            if not batch_model:
+                preflight_error = _(
+                    'No enabled OpenRouter Batch model with vision support is available for answer detection.'
+                )
+            else:
+                model = batch_model
+                try:
+                    self._get_exam_answer_import_prompt_text(
+                        resource_id_mode=resource_id_mode,
+                    )
+                except UserError as error:
+                    preflight_error = str(error)
         else:
             try:
                 model = self._get_exam_answer_import_model(
@@ -79,7 +104,7 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
                 ('import_id', '=', importer.id if importer else False),
                 ('processor_key', '=', _EXAM_ANSWER_IMPORT_PROCESSOR),
                 ('fingerprint', '=', fingerprint),
-                ('state', 'in', ('queued', 'running')),
+                ('state', 'in', ('queued', 'running', 'awaiting_batch')),
             ], limit=1)
             if active_run:
                 return self._exam_answer_import_run_notification(active_run)
@@ -99,6 +124,15 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
             if preflight_error else False,
             'finished_at': fields.Datetime.now() if preflight_error else False,
         }
+        if batch_requested:
+            run_values.update({
+                'batch_requested': True,
+                'batch_model_id': batch_model.id if batch_model else False,
+                'batch_input_fingerprint': (
+                    self._get_exam_answer_import_batch_fingerprint(batch_model, importer)
+                    if batch_model and not preflight_error else False
+                ),
+            })
         run = self.env['aps.ai.run'].sudo().create(run_values)
         if not preflight_error:
             run._queue_background_processing()
@@ -112,9 +146,104 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
             'params': {
                 'runId': run.id,
                 'runModel': 'aps.ai.run',
-                'title': _('Import Student Answers'),
+                'title': (
+                    _('Batch Import Answers')
+                    if run.batch_requested else _('Import Student Answers')
+                ),
             },
         }
+
+    def _get_exam_answer_import_batch_fingerprint(self, model, importer=False):
+        self.ensure_one()
+        snapshot = {
+            'source_fingerprint': self._get_exam_answer_import_fingerprint(),
+            'import_id': importer.id if importer else False,
+            'resource_id': self.resource_id.id,
+            'resource_id_mode': not bool(importer),
+            'model': {
+                'id': model.id,
+                'provider_id': model.provider_id.id,
+                'model_key': model.model_key,
+                'supports_vision': model.supports_vision,
+                'supports_batch': model.supports_batch,
+            },
+        }
+        if importer:
+            snapshot['import_state'] = importer.state
+            snapshot['pages'] = [
+                {
+                    'id': page.id,
+                    'document_type': page.document_type,
+                    'page_number': page.page_number,
+                    'printed_page_number': page.printed_page_number,
+                    'width': page.width,
+                    'height': page.height,
+                    'attachment_id': page.attachment_id.id,
+                    'attachment_checksum': page.attachment_id.checksum or '',
+                }
+                for page in importer.page_ids.sorted(key=lambda page: page.id)
+            ]
+            snapshot['sections'] = [
+                {
+                    'id': section.id,
+                    'sequence': section.sequence,
+                    'source_key': section.source_key,
+                    'display_label': section.display_label,
+                    'root_key': section.root_key,
+                    'hierarchy_level': section.hierarchy_level,
+                    'resource_id': section.resource_id.id,
+                    'question_regions': section.question_regions or [],
+                }
+                for section in importer.section_ids.sorted(key=lambda section: section.id)
+            ]
+        serialized = json.dumps(
+            snapshot,
+            sort_keys=True,
+            ensure_ascii=False,
+            default=str,
+        )
+        return hashlib.sha256(serialized.encode('utf-8')).hexdigest()
+
+    def _queue_imported_submissions_for_batch_marking(self, targets, batch_model):
+        results = []
+        targets = targets.sorted(key=lambda target: (target.resource_id.id, target.id))
+        for target in targets:
+            try:
+                marking_run, error_text = target._queue_imported_submission_for_batch_marking(
+                    batch_model,
+                )
+            except UserError as error:
+                marking_run = False
+                error_text = str(error)
+                target.sudo().write({
+                    'ai_auto_mark_state': 'failed',
+                    'ai_auto_mark_last_error': error_text,
+                    'ai_auto_mark_run_id': False,
+                })
+            if marking_run:
+                results.append({
+                    'submission_id': target.id,
+                    'resource': target.resource_id.display_name,
+                    'status': 'queued',
+                    'run_id': marking_run.id,
+                    'detail': _('Batch marking queued as AI run %s.') % marking_run.id,
+                })
+            else:
+                results.append({
+                    'submission_id': target.id,
+                    'resource': target.resource_id.display_name,
+                    'status': 'failed',
+                    'run_id': False,
+                    'detail': error_text or _('Batch marking could not be queued.'),
+                })
+        return results
+
+    @staticmethod
+    def _format_batch_marking_results(results):
+        lines = [_('Batch marking:')]
+        for result in results:
+            lines.append('%s: %s' % (result['resource'], result['detail']))
+        return '\n'.join(lines)
 
     @api.model
     def _get_exam_answer_import_model(self, importer=False, resource=False):
@@ -144,7 +273,7 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
             raise UserError(_('No enabled vision-capable AI model is available for answer detection.'))
         return candidates[:1]
 
-    def _prepare_exam_answer_image(self, image_tag):
+    def _prepare_exam_answer_image(self, image_tag, run=False, image_number=False):
         image_bytes, _mime_type = self._get_submission_image_bytes(
             image_tag,
             purpose='exam answer import',
@@ -167,12 +296,43 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
         except (Image.DecompressionBombError, OSError, ValueError) as error:
             raise UserError(_('An embedded answer image could not be decoded: %s') % error) from error
 
+        batch_reference = False
+        if run and run.batch_requested:
+            checksum = hashlib.sha256(normalized_bytes).hexdigest()
+            description = 'aps_exam_submission_answer_import_batch_image:%s:%s:%s' % (
+                    run.id, image_number, checksum,
+            )
+            attachment_model = self.env['ir.attachment'].sudo()
+            attachment = attachment_model.search([
+                    ('res_model', '=', 'aps.ai.run'),
+                    ('res_id', '=', run.id),
+                    ('description', '=', description),
+            ], limit=1)
+            if not attachment:
+                    attachment = attachment_model.create({
+                        'name': 'student-answer-batch-%s-%s.png' % (run.id, image_number),
+                        'type': 'binary',
+                        'datas': base64.b64encode(normalized_bytes).decode('ascii'),
+                        'mimetype': 'image/png',
+                        'res_model': 'aps.ai.run',
+                        'res_id': run.id,
+                        'description': description,
+                    })
+            batch_reference = '%s%s' % (
+                    BATCH_IMAGE_ATTACHMENT_PREFIX, attachment.id,
+            )
+
         return {
             'bytes': normalized_bytes,
             'data_uri': 'data:image/png;base64,%s' % base64.b64encode(normalized_bytes).decode('ascii'),
+            'batch_reference': batch_reference,
             'width': width,
             'height': height,
         }
+
+    @staticmethod
+    def _get_exam_answer_import_image_url(image):
+        return image.get('batch_reference') or image['data_uri']
 
     def _get_exam_answer_import_prompt_text(self, resource_id_mode=False):
         prompt_name = (
@@ -218,7 +378,10 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
                         'role': 'user',
                         'content': [
                             {'type': 'text', 'text': user_text},
-                            {'type': 'image_url', 'image_url': {'url': image['data_uri']}},
+                            {
+                                'type': 'image_url',
+                                'image_url': {'url': self._get_exam_answer_import_image_url(image)},
+                            },
                         ],
                     },
                 ],
@@ -289,7 +452,10 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
                         'role': 'user',
                         'content': [
                             {'type': 'text', 'text': user_text},
-                            {'type': 'image_url', 'image_url': {'url': image['data_uri']}},
+                            {
+                                'type': 'image_url',
+                                'image_url': {'url': self._get_exam_answer_import_image_url(image)},
+                            },
                         ],
                     },
                 ],
@@ -1004,6 +1170,20 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
             return
 
         target = targets[0].with_user(self.env.uid)
+        batch_marking_eligible = bool(
+            run.batch_requested
+            and target.ai_action in ('mark_submission', 'mark_submission_use_answer')
+            and not target._submission_ocr_is_enabled()
+            and not target._uses_sample_comparison()
+            and not target._uses_sample_scaling()
+        )
+
+        def write_target(values):
+            if batch_marking_eligible:
+                target.with_context(aps_skip_auto_ai_marking=True).write(values)
+            else:
+                target.write(values)
+
         for result in results:
             result['submission_id'] = target.id
         written = [item for item in items if not item['result']['is_unanswered']]
@@ -1028,7 +1208,7 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
             )
             try:
                 with self.env.cr.savepoint():
-                    target.write({
+                    write_target({
                         'answer': placeholder,
                         'state': 'submitted',
                         'auto_score': target.auto_score,
@@ -1040,7 +1220,7 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
                 return
             for result in results:
                 result.update({'status': 'blank_applied', 'detail': _('Recorded on %s.') % target.display_name})
-            return
+            return target if batch_marking_eligible else False
 
         try:
             from PIL import Image
@@ -1116,7 +1296,7 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
                             ),
                         )
                     )
-                target.write({
+                write_target({
                     'answer': answer_html + ''.join(image_html),
                     'state': 'submitted',
                     'auto_score': target.auto_score,
@@ -1141,6 +1321,7 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
                 if uncertain:
                     detail += ' ' + _('A previous crop with unknown ownership was retained.')
                 result.update({'status': 'applied', 'detail': detail})
+        return target if batch_marking_eligible else False
 
     def _exam_answer_crop_sort_key(self, pending):
         result = pending['result']
@@ -1166,9 +1347,15 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
                 'Resource ID answer import is only available for Exam resources without an Import Exam Paper record.'
             ))
 
-        model = run.ai_model_id or self._get_exam_answer_import_model(
-            resource=self.resource_id,
+        model = (
+            run.batch_model_id
+            if run.batch_requested else run.ai_model_id or self._get_exam_answer_import_model(
+                resource=self.resource_id,
+            )
         )
+        model = run._prepare_batch_replay_model(model)
+        if run.state not in ('queued', 'running'):
+            return
         prompt_text = self._get_exam_answer_import_prompt_text(resource_id_mode=True)
         self.invalidate_recordset(['answer'])
         if self._get_exam_answer_import_fingerprint() != run.fingerprint:
@@ -1185,6 +1372,7 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
         results = []
         raw_responses = []
         pending_answers = []
+        batch_mark_targets = self.env['aps.resource.submission']
         image_fingerprints = {}
         latest_resource_id = False
         image_count = len(image_tags)
@@ -1208,10 +1396,16 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
                 return
 
             try:
-                image = self._prepare_exam_answer_image(image_tag)
+                image = self._prepare_exam_answer_image(
+                    image_tag,
+                    run=run,
+                    image_number=image_number,
+                )
                 response, raw_content, call_result = (
                     self._detect_exam_answer_regions_by_resource_id(model, prompt_text, image)
                 )
+            except APSAIBatchQueued:
+                continue
             except Exception as error:
                 _logger.exception(
                     'Could not analyze embedded exam answer image %s for submission %s',
@@ -1299,6 +1493,7 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
                 'exam_answer_import_result_log': self._format_exam_answer_import_log(results),
             })
 
+        run._raise_if_batch_pending()
         safe_to_replace = all(
             result['status'] in ('pending', 'pending_blank', 'source_resource_skipped')
             for result in results
@@ -1318,7 +1513,7 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
                     'duration_ms': int((time.perf_counter() - started_perf) * 1000),
                 })
                 return
-            self._apply_exam_answer_group(
+            target = self._apply_exam_answer_group(
                 run,
                 items,
                 image_tags,
@@ -1326,6 +1521,8 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
                 safe_to_replace,
                 resource=items[0]['resource'],
             )
+            if target:
+                batch_mark_targets |= target
             for item in items:
                 result = item['result']
                 if (
@@ -1339,17 +1536,26 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
                 'exam_answer_import_result_log': self._format_exam_answer_import_log(results),
             })
 
+        batch_marking_results = self._queue_imported_submissions_for_batch_marking(
+            batch_mark_targets,
+            run.batch_model_id,
+        ) if run.batch_requested else []
         result_log = self._format_exam_answer_import_log(results)
-        response_preview = json.dumps({
+        if batch_marking_results:
+            result_log += '\n\n' + self._format_batch_marking_results(batch_marking_results)
+        preview_values = {
             'vision_responses': raw_responses,
             'answer_import_results': results,
-        }, ensure_ascii=False, indent=2)
+        }
+        if run.batch_requested:
+            preview_values['batch_marking_results'] = batch_marking_results
+        response_preview = json.dumps(preview_values, ensure_ascii=False, indent=2)
         issue_count = sum(
             result['status'] not in (
                 'applied', 'blank_applied', 'blank_preserved', 'source_resource_skipped',
             )
             for result in results
-        )
+        ) + sum(result['status'] != 'queued' for result in batch_marking_results)
         summary = _(
             'Imported %(imported)s answer crop(s); recorded %(blank)s unanswered result(s); '
             '%(issues)s result(s) need review.'
@@ -1358,6 +1564,15 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
             'blank': sum(result['status'] == 'blank_applied' for result in results),
             'issues': issue_count,
         }
+        if run.batch_requested:
+            summary += ' ' + _(
+                'Batch marking queued for %(queued)s of %(total)s updated submission(s).'
+            ) % {
+                'queued': sum(
+                    result['status'] == 'queued' for result in batch_marking_results
+                ),
+                'total': len(batch_marking_results),
+            }
         if ai_responses:
             state = 'completed'
             status_message = _('Completed with issues.') if issue_count else _('Completed.')
@@ -1367,6 +1582,12 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
             status_message = _('No image was analyzed successfully.')
             error_message = '\n'.join(failure_messages) or _(
                 'No image was analyzed successfully.'
+            )
+        if run.batch_requested:
+            run._set_batch_log_disposition(
+                'applied' if ai_responses else 'error',
+                _('The answer-import response was processed.')
+                if ai_responses else _('No batch response could be applied.'),
             )
         run._write_progress({
             'state': state,
@@ -1394,7 +1615,13 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
         if not importer or importer.state != 'completed':
             raise UserError(_('The completed exam import for this submission is no longer available.'))
 
-        model = run.ai_model_id or self._get_exam_answer_import_model(importer)
+        model = (
+            run.batch_model_id
+            if run.batch_requested else run.ai_model_id or self._get_exam_answer_import_model(importer)
+        )
+        model = run._prepare_batch_replay_model(model)
+        if run.state not in ('queued', 'running'):
+            return
         prompt_text = self._get_exam_answer_import_prompt_text()
         self.invalidate_recordset(['answer'])
         if self._get_exam_answer_import_fingerprint() != run.fingerprint:
@@ -1414,6 +1641,7 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
         sections_detected_by_page = {}
         continuation_pages = set()
         pending_answers = []
+        batch_mark_targets = self.env['aps.resource.submission']
         image_fingerprints = {}
         identifier_rules = self.env['aps.exam.paper.question.identifier'].search(
             [('active', '=', True)],
@@ -1440,7 +1668,11 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
                 return
 
             try:
-                image = self._prepare_exam_answer_image(image_tag)
+                image = self._prepare_exam_answer_image(
+                    image_tag,
+                    run=run,
+                    image_number=image_number,
+                )
             except Exception as error:
                 _logger.exception(
                     'Could not prepare embedded exam answer image %s for submission %s',
@@ -1465,6 +1697,8 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
                 response, raw_content, call_result = self._detect_exam_answer_regions(
                     model, prompt_text, image,
                 )
+            except APSAIBatchQueued:
+                continue
             except Exception as error:
                 _logger.exception(
                     'Vision answer detection failed for image %s of submission %s',
@@ -1550,6 +1784,7 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
                     'exam_answer_import_result_log': self._format_exam_answer_import_log(results),
                 })
 
+        run._raise_if_batch_pending()
         safe_to_replace = all(
             result['status'] in ('pending', 'pending_blank') for result in results
         )
@@ -1568,9 +1803,11 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
                     'duration_ms': int((time.perf_counter() - started_perf) * 1000),
                 })
                 return
-            self._apply_exam_answer_group(
+            target = self._apply_exam_answer_group(
                 run, items, image_tags, image_fingerprints, safe_to_replace,
             )
+            if target:
+                batch_mark_targets |= target
             for item in items:
                 result = item['result']
                 if (
@@ -1636,15 +1873,24 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
                         'detail': _('The scanned page was detected, but no answer region was returned for this question.'),
                     })
 
+        batch_marking_results = self._queue_imported_submissions_for_batch_marking(
+            batch_mark_targets,
+            run.batch_model_id,
+        ) if run.batch_requested else []
         result_log = self._format_exam_answer_import_log(results)
-        response_preview = json.dumps({
+        if batch_marking_results:
+            result_log += '\n\n' + self._format_batch_marking_results(batch_marking_results)
+        preview_values = {
             'vision_responses': raw_responses,
             'answer_import_results': results,
-        }, ensure_ascii=False, indent=2)
+        }
+        if run.batch_requested:
+            preview_values['batch_marking_results'] = batch_marking_results
+        response_preview = json.dumps(preview_values, ensure_ascii=False, indent=2)
         issue_count = sum(
             result['status'] not in ('applied', 'blank_applied', 'blank_preserved')
             for result in results
-        )
+        ) + sum(result['status'] != 'queued' for result in batch_marking_results)
         summary = _(
             'Imported %(imported)s answer crop(s); recorded %(blank)s unanswered result(s); '
             '%(issues)s result(s) need review.'
@@ -1653,6 +1899,15 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
             'blank': sum(result['status'] == 'blank_applied' for result in results),
             'issues': issue_count,
         }
+        if run.batch_requested:
+            summary += ' ' + _(
+                'Batch marking queued for %(queued)s of %(total)s updated submission(s).'
+            ) % {
+                'queued': sum(
+                    result['status'] == 'queued' for result in batch_marking_results
+                ),
+                'total': len(batch_marking_results),
+            }
         if ai_responses:
             state = 'completed'
             status_message = _('Completed with issues.') if issue_count else _('Completed.')
@@ -1662,6 +1917,12 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
             status_message = _('No image was analyzed successfully.')
             error_message = '\n'.join(failure_messages) or _(
                 'No image was analyzed successfully.'
+            )
+        if run.batch_requested:
+            run._set_batch_log_disposition(
+                'applied' if ai_responses else 'error',
+                _('The answer-import response was processed.')
+                if ai_responses else _('No batch response could be applied.'),
             )
         run._write_progress({
             'state': state,
@@ -1707,6 +1968,172 @@ class APSAIExamSubmissionAnswerImportRun(models.Model):
             status['result_details'] = self.exam_answer_import_result_log or ''
         return status
 
+    def _is_batch_request_current(self):
+        self.ensure_one()
+        if self.processor_key != _EXAM_ANSWER_IMPORT_PROCESSOR:
+            return super()._is_batch_request_current()
+        submission = self.submission_id
+        if not self.batch_requested or not self.batch_model_id or not submission.exists():
+            return False
+        submission.invalidate_recordset(['answer'])
+        return bool(
+            self.batch_input_fingerprint
+            and submission._get_exam_answer_import_batch_fingerprint(
+                self.batch_model_id,
+                self.import_id,
+            ) == self.batch_input_fingerprint
+        )
+
+    def _is_batch_call_log_current(self, call_log):
+        self.ensure_one()
+        if self.processor_key != _EXAM_ANSWER_IMPORT_PROCESSOR:
+            parent_method = getattr(super(), '_is_batch_call_log_current', False)
+            if parent_method:
+                return parent_method(call_log)
+            return bool(
+                self.state == 'awaiting_batch'
+                and self.batch_waiting_log_id == call_log
+                and call_log.batch_disposition == 'pending'
+            )
+        return bool(
+            self.state == 'awaiting_batch'
+            and call_log.batch_run_model == self._name
+            and call_log.batch_run_id == self.id
+            and call_log.batch_disposition == 'pending'
+            and call_log.state in ('batch_queued', 'batch_submitted', 'success')
+        )
+
+    def _on_ai_batch_result_received(self, call_log):
+        self.ensure_one()
+        if self.processor_key != _EXAM_ANSWER_IMPORT_PROCESSOR:
+            return super()._on_ai_batch_result_received(call_log)
+        if not self._is_batch_call_log_current(call_log):
+            if call_log.batch_disposition == 'pending':
+                call_log.write({
+                    'batch_disposition': 'ignored_superseded',
+                    'batch_disposition_reason': _('A newer or terminal answer-import run superseded this result.'),
+                })
+            return False
+        if not self._is_batch_request_current():
+            self._finish_batch_ignored(
+                'ignored_stale',
+                _('The answer-import source images changed before the batch result arrived.'),
+            )
+            self._cleanup_exam_answer_batch_images()
+            return False
+        outstanding = self.env['aps.ai.call.log'].sudo().search_count([
+            ('batch_run_model', '=', self._name),
+            ('batch_run_id', '=', self.id),
+            ('batch_disposition', '=', 'pending'),
+            ('state', 'in', ('batch_queued', 'batch_submitted')),
+        ])
+        if outstanding:
+            return True
+        self.write({
+            'state': 'queued',
+            'batch_waiting_log_id': False,
+            'status_message': _('Batch responses received; continuing answer import...'),
+        })
+        self._queue_background_processing()
+        return True
+
+    def _on_ai_batch_request_failed(self, call_log, error):
+        self.ensure_one()
+        if self.processor_key != _EXAM_ANSWER_IMPORT_PROCESSOR:
+            return super()._on_ai_batch_request_failed(call_log, error)
+        if (
+            self.state != 'awaiting_batch'
+            or call_log.batch_run_model != self._name
+            or call_log.batch_run_id != self.id
+        ):
+            return False
+        self._set_batch_log_disposition(
+            'error',
+            _('The answer-import run could not continue after a batch request failed: %s') % error,
+        )
+        self.write({
+            'state': 'failed',
+            'batch_waiting_log_id': False,
+            'status_message': _('Batch answer import failed.'),
+            'error_message': error,
+            'exam_answer_import_result_log': error,
+            'finished_at': fields.Datetime.now(),
+        })
+        self._cleanup_exam_answer_batch_images()
+        return True
+
+    def _on_ai_batch_request_stale(self, call_log):
+        self.ensure_one()
+        if self.processor_key != _EXAM_ANSWER_IMPORT_PROCESSOR:
+            return super()._on_ai_batch_request_stale(call_log)
+        if (
+            self.state == 'awaiting_batch'
+            and call_log.batch_run_model == self._name
+            and call_log.batch_run_id == self.id
+        ):
+            self._finish_batch_ignored(
+                'ignored_stale',
+                _('The answer-import source images changed before batch submission.'),
+            )
+            self._cleanup_exam_answer_batch_images()
+
+    def _prepare_batch_replay_model(self, model):
+        self.ensure_one()
+        if self.processor_key != _EXAM_ANSWER_IMPORT_PROCESSOR or not self.batch_requested:
+            parent_method = getattr(super(), '_prepare_batch_replay_model', False)
+            return parent_method(model) if parent_method else model
+        if not self._is_batch_request_current():
+            self._finish_batch_ignored(
+                'ignored_stale',
+                _('The answer-import source images changed before batch processing could continue.'),
+            )
+            self._cleanup_exam_answer_batch_images()
+            return model
+        logs = self.env['aps.ai.call.log'].sudo().search([
+            ('batch_run_model', '=', self._name),
+            ('batch_run_id', '=', self.id),
+            ('state', '=', 'success'),
+            ('batch_disposition', '=', 'pending'),
+        ], order='id')
+        return model.with_context(
+            aps_ai_batch_run_id=self.id,
+            aps_ai_batch_run_model=self._name,
+            aps_ai_batch_replay_log_ids=logs.ids,
+            aps_ai_batch_replayed_log_ids=[],
+        )
+
+    def _raise_if_batch_pending(self):
+        self.ensure_one()
+        if self.processor_key != _EXAM_ANSWER_IMPORT_PROCESSOR or not self.batch_requested:
+            parent_method = getattr(super(), '_raise_if_batch_pending', False)
+            return parent_method() if parent_method else None
+        pending = self.env['aps.ai.call.log'].sudo().search([
+            ('batch_run_model', '=', self._name),
+            ('batch_run_id', '=', self.id),
+            ('batch_disposition', '=', 'pending'),
+            ('state', 'in', ('batch_queued', 'batch_submitted')),
+        ], order='id', limit=1)
+        if pending:
+            raise APSAIBatchQueued(pending.id)
+
+    def _cleanup_exam_answer_batch_images(self):
+        for run in self.filtered(lambda record: record.processor_key == _EXAM_ANSWER_IMPORT_PROCESSOR):
+            self.env['ir.attachment'].sudo().search([
+                ('res_model', '=', 'aps.ai.run'),
+                ('res_id', '=', run.id),
+                ('description', 'like', 'aps_exam_submission_answer_import_batch_image:%'),
+            ]).unlink()
+
+    def _process_background(self):
+        result = super()._process_background()
+        self.filtered(
+            lambda run: (
+                run.processor_key == _EXAM_ANSWER_IMPORT_PROCESSOR
+                and run.state in ('completed', 'failed', 'skipped')
+            )
+        )._cleanup_exam_answer_batch_images()
+        return result
+
     def _on_ai_queue_run_start(self):
         if self.processor_key != _EXAM_ANSWER_IMPORT_PROCESSOR:
             return super()._on_ai_queue_run_start()
@@ -1720,9 +2147,12 @@ class APSAIExamSubmissionAnswerImportRun(models.Model):
                 'exam_answer_import_result_log': _('The source submission for this run no longer exists.'),
                 'finished_at': fields.Datetime.now(),
             })
+            self._cleanup_exam_answer_batch_images()
             return
         submission.invalidate_recordset(['answer'])
-        if submission._get_exam_answer_import_fingerprint() != self.fingerprint:
+        if (
+            self.batch_requested and not self._is_batch_request_current()
+        ) or submission._get_exam_answer_import_fingerprint() != self.fingerprint:
             self.write({
                 'state': 'skipped',
                 'status_message': _('Skipped because the embedded answer images changed.'),
@@ -1730,6 +2160,7 @@ class APSAIExamSubmissionAnswerImportRun(models.Model):
                 'exam_answer_import_result_log': _('Skipped because the embedded answer images changed.'),
                 'finished_at': fields.Datetime.now(),
             })
+            self._cleanup_exam_answer_batch_images()
 
     def _process_specialised_background(self, started_perf):
         if self.processor_key != _EXAM_ANSWER_IMPORT_PROCESSOR:

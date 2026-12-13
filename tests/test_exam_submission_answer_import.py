@@ -1,10 +1,12 @@
 import base64
+import hashlib
 import json
 import time
 from io import BytesIO
 from unittest.mock import patch
 
 from lxml import html
+from odoo.addons.aps_ai.models.exceptions import APSAIBatchQueued
 from odoo.exceptions import UserError
 from odoo.tests.common import TransactionCase
 
@@ -901,7 +903,225 @@ class TestExamSubmissionAnswerImport(TransactionCase):
         self.assertEqual(action['tag'], 'aps_ai_run_progress')
         self.assertEqual(run.state, 'queued')
         self.assertEqual(run.ai_model_id, self.model)
+        self.assertFalse(run.batch_requested)
         queue.assert_called_once()
+
+    def test_batch_import_button_queues_vision_batch_run(self):
+        importer, _section, _target = self._create_import()
+        self.model.supports_batch = True
+        with (
+            patch.object(type(self.source_submission), '_get_current_faculty', return_value=True),
+            patch.object(
+                type(self.source_submission),
+                '_get_exam_answer_import_prompt_text',
+                return_value='Test answer import prompt',
+            ),
+            patch.object(
+                type(self.env['aps.ai.model']),
+                '_get_batch_generation_candidate',
+                return_value=self.model,
+            ),
+            patch.object(type(self.env['aps.ai.run']), '_queue_background_processing') as queue,
+        ):
+            action = self.source_submission.action_batch_import_student_answers()
+
+        run = self.env['aps.ai.run'].search([
+            ('submission_id', '=', self.source_submission.id),
+            ('import_id', '=', importer.id),
+            ('processor_key', '=', 'exam_submission_answers'),
+        ], limit=1)
+        self.assertEqual(action['tag'], 'aps_ai_run_progress')
+        self.assertEqual(action['params']['title'], 'Batch Import Answers')
+        self.assertEqual(run.state, 'queued')
+        self.assertTrue(run.batch_requested)
+        self.assertEqual(run.batch_model_id, self.model)
+        self.assertEqual(run.batch_input_fingerprint, self.source_submission._get_exam_answer_import_batch_fingerprint(
+            self.model,
+            importer,
+        ))
+        queue.assert_called_once()
+
+    def test_batch_image_payload_uses_staged_attachment_reference(self):
+        importer, _section, _target = self._create_import()
+        run = self._create_run(importer)
+        self.model.supports_batch = True
+        run.write({
+            'batch_requested': True,
+            'batch_model_id': self.model.id,
+            'batch_input_fingerprint': self.source_submission._get_exam_answer_import_batch_fingerprint(
+                self.model,
+                importer,
+            ),
+        })
+        image_tag = self.source_submission._get_answer_image_tags()[0]
+        image = self.source_submission._prepare_exam_answer_image(
+            image_tag,
+            run=run,
+            image_number=1,
+        )
+        attachment = self.env['ir.attachment'].sudo().search([
+            ('res_model', '=', 'aps.ai.run'),
+            ('res_id', '=', run.id),
+            ('description', 'like', 'aps_exam_submission_answer_import_batch_image:%'),
+        ], limit=1)
+        self.assertTrue(attachment)
+        self.assertEqual(attachment.raw, image['bytes'])
+        self.assertEqual(
+            image['batch_reference'],
+            'aps-ai-attachment://%s' % attachment.id,
+        )
+
+        with patch.object(
+            type(self.model),
+            '_execute_logged_router_call',
+            autospec=True,
+            side_effect=APSAIBatchQueued(1),
+        ) as logged_call:
+            with self.assertRaises(APSAIBatchQueued):
+                self.source_submission._detect_exam_answer_regions(
+                    self.model,
+                    'Test prompt',
+                    image,
+                )
+        payload = logged_call.call_args.args[1]
+        image_url = payload['messages'][1]['content'][1]['image_url']['url']
+        self.assertEqual(image_url, image['batch_reference'])
+        self.assertNotIn('data:image', image_url)
+
+        normal_image = self.source_submission._prepare_exam_answer_image(image_tag)
+        self.assertFalse(normal_image['batch_reference'])
+        self.assertTrue(normal_image['data_uri'].startswith('data:image/png;base64,'))
+
+    def test_batch_import_stales_when_exam_mapping_changes(self):
+        importer, section, _target = self._create_import()
+        self.model.supports_batch = True
+        run = self._create_run(importer)
+        run.write({
+            'batch_requested': True,
+            'batch_model_id': self.model.id,
+            'batch_input_fingerprint': self.source_submission._get_exam_answer_import_batch_fingerprint(
+                self.model,
+                importer,
+            ),
+        })
+
+        self.assertTrue(run._is_batch_request_current())
+        section.question_regions = [{
+            'page_number': 1,
+            'detection_label': '(v)',
+            'source_key': '1/v',
+            'x1': 11,
+            'y1': 10,
+            'x2': 15,
+            'y2': 15,
+        }]
+        self.assertFalse(run._is_batch_request_current())
+
+    def test_batch_answer_application_does_not_queue_standard_auto_marking(self):
+        importer, section, target = self._create_import()
+        section.resource_id.write({
+            'ai_action': 'mark_submission',
+            'question': '<p>What is the answer?</p>',
+        })
+        run = self._create_run(importer)
+        run.batch_requested = True
+        image_tag = self.source_submission._get_answer_image_tags()[0]
+        image = self.source_submission._prepare_exam_answer_image(image_tag)
+        result = {
+            'status': 'pending',
+            'is_unanswered': False,
+            'bounds': {'x1': 10, 'y1': 10, 'x2': 50, 'y2': 50},
+            'question_identifier': 'Q1v',
+            'page_number': '5',
+        }
+        returned_target = self.source_submission._apply_exam_answer_group(
+            run,
+            [{
+                'result': result,
+                'image_number': 1,
+                'answer_number': 1,
+                'section': section,
+            }],
+            [image_tag],
+            {1: hashlib.sha256(image['bytes']).hexdigest()},
+            True,
+        )
+
+        self.assertEqual(returned_target, target)
+        self.assertEqual(target.state, 'submitted')
+        self.assertEqual(target.ai_auto_mark_state, 'idle')
+        self.assertFalse(target.ai_auto_mark_run_id)
+        self.assertEqual(result['status'], 'applied')
+
+    def test_standard_answer_application_keeps_automatic_marking_behavior(self):
+        importer, section, target = self._create_import()
+        section.resource_id.write({
+            'ai_action': 'mark_submission',
+            'question': '<p>What is the answer?</p>',
+        })
+        run = self._create_run(importer)
+        image_tag = self.source_submission._get_answer_image_tags()[0]
+        image = self.source_submission._prepare_exam_answer_image(image_tag)
+        result = {
+            'status': 'pending',
+            'is_unanswered': False,
+            'bounds': {'x1': 10, 'y1': 10, 'x2': 50, 'y2': 50},
+            'question_identifier': 'Q1v',
+            'page_number': '5',
+        }
+
+        returned_target = self.source_submission._apply_exam_answer_group(
+            run,
+            [{
+                'result': result,
+                'image_number': 1,
+                'answer_number': 1,
+                'section': section,
+            }],
+            [image_tag],
+            {1: hashlib.sha256(image['bytes']).hexdigest()},
+            True,
+        )
+
+        self.assertFalse(returned_target)
+        self.assertEqual(target.state, 'submitted')
+        self.assertEqual(target.ai_auto_mark_state, 'pending')
+
+    def test_imported_submission_marking_is_queued_as_an_automatic_batch_run(self):
+        _importer, section, target = self._create_import()
+        section.resource_id.write({
+            'ai_action': 'mark_submission',
+            'question': '<p>What is the answer?</p>',
+        })
+        target.write({
+            'answer': '<p>Student answer.</p>',
+            'question': '<p>What is the answer?</p>',
+            'state': 'submitted',
+        })
+        self.model.supports_batch = True
+
+        with patch.object(type(self.model.provider_id), '_is_openrouter', return_value=True):
+            run, error_text = target._queue_imported_submission_for_batch_marking(self.model)
+
+        self.assertFalse(error_text)
+        self.assertTrue(run)
+        self.assertTrue(run.batch_requested)
+        self.assertEqual(run.batch_model_id, self.model)
+        self.assertEqual(run.request_origin, 'automatic')
+        self.assertEqual(run.state, 'queued')
+        self.assertEqual(target.ai_auto_mark_state, 'pending')
+        self.assertEqual(target.ai_auto_mark_run_id, run)
+        self.assertEqual(target.ai_auto_mark_attempt_count, 1)
+        run.write({'state': 'awaiting_batch'})
+        target.sudo().write({'ai_auto_mark_state': 'awaiting_batch'})
+        with patch.object(
+            type(target),
+            '_start_automatic_ai_marking',
+        ) as start_marking:
+            active_run = target._cron_process_one_auto_ai_marking()
+        self.assertEqual(active_run, run)
+        self.assertEqual(target.ai_auto_mark_state, 'awaiting_batch')
+        start_marking.assert_not_called()
 
     def test_import_button_queues_resource_id_run_for_exam_without_import_record(self):
         self.assertTrue(self.source_submission.can_import_student_answers)

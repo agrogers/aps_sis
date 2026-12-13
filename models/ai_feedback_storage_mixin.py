@@ -1483,13 +1483,11 @@ class APSAIFeedbackStorageMixin(models.AbstractModel):
                 ('state', '=', 'success'),
                 ('batch_disposition', '=', 'pending'),
             ], order='id asc')
-            replay_cursor = [0]
             replayed_log_ids = []
             batch_context = {
                 'aps_ai_batch_run_model': ai_run._name,
                 'aps_ai_batch_run_id': ai_run.id,
                 'aps_ai_batch_replay_log_ids': call_logs.ids,
-                'aps_ai_batch_replay_cursor': replay_cursor,
                 'aps_ai_batch_replayed_log_ids': replayed_log_ids,
             }
             record = self.with_user(ai_run.requested_by_id).with_context(**batch_context)
