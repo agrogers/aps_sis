@@ -906,6 +906,31 @@ class TestExamSubmissionAnswerImport(TransactionCase):
         self.assertFalse(run.batch_requested)
         queue.assert_called_once()
 
+    def test_import_preflight_error_is_only_stored_as_error_detail(self):
+        importer, _section, _target = self._create_import()
+        error_message = (
+            'The exam import must use an enabled, vision-capable AI model for answer detection.'
+        )
+        with (
+            patch.object(type(self.source_submission), '_get_current_faculty', return_value=True),
+            patch.object(
+                type(self.source_submission),
+                '_get_exam_answer_import_model',
+                side_effect=UserError(error_message),
+            ),
+        ):
+            self.source_submission.action_import_student_answers()
+
+        run = self.env['aps.ai.run'].search([
+            ('submission_id', '=', self.source_submission.id),
+            ('import_id', '=', importer.id),
+            ('processor_key', '=', 'exam_submission_answers'),
+        ], limit=1)
+        self.assertEqual(run.state, 'failed')
+        self.assertEqual(run.status_message, 'Import preflight failed.')
+        self.assertEqual(run.error_message, error_message)
+        self.assertFalse(run.exam_answer_import_result_log)
+
     def test_batch_import_button_queues_vision_batch_run(self):
         importer, _section, _target = self._create_import()
         self.model.supports_batch = True

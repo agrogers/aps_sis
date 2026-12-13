@@ -117,9 +117,12 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
             'processor_key': _EXAM_ANSWER_IMPORT_PROCESSOR,
             'ai_model_id': model.id if model else False,
             'state': 'failed' if preflight_error else 'queued',
-            'status_message': preflight_error or _('Queued student answer import...'),
+            'status_message': (
+                _('Import preflight failed.')
+                if preflight_error else _('Queued student answer import...')
+            ),
             'error_message': preflight_error or False,
-            'exam_answer_import_result_log': preflight_error or False,
+            'exam_answer_import_result_log': False,
             'result_message': _('The student answer import could not be started.')
             if preflight_error else False,
             'finished_at': fields.Datetime.now() if preflight_error else False,

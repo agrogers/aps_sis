@@ -1,4 +1,5 @@
 import { expect, test } from "@odoo/hoot";
+import { loadAssets } from "@web/core/assets";
 import {
     SubmissionFeedbackViewer,
     SubmissionModelAnswerDialog,
@@ -123,6 +124,31 @@ test("table-only feedback links work without showing targeted-feedback chips", (
     const answerRoot = document.createElement("div");
     answerRoot.innerHTML = String(viewer.answerMarkup);
     expect(answerRoot.querySelector('[data-chunk-id="c1"].is-active')).not.toBe(null);
+});
+
+test("feedback tables render inline LaTeX with KaTeX", async () => {
+    await loadAssets({
+        jsLibs: [
+            "/aps_sis/static/src/lib/katex/katex.min.js",
+            "/aps_sis/static/src/lib/katex/auto-render.min.js",
+        ],
+    });
+    const feedbackHtml = (
+        "<table><tbody><tr>"
+        + "<td>Calculation: $19.3+13=32.3\\ \\Omega$</td>"
+        + "<td>Accepted: $R_B=12.6\\ \\Omega$</td>"
+        + "</tr></tbody></table>"
+    );
+    const viewer = makeViewer(feedbackHtml, []);
+    const feedbackRoot = document.createElement("div");
+    feedbackRoot.innerHTML = String(viewer.feedbackMarkup);
+    viewer.viewerRef = { el: feedbackRoot };
+    viewer.mathAssetsLoaded = true;
+
+    viewer._renderMath();
+
+    expect(feedbackRoot.querySelectorAll("td .katex").length).toBe(2);
+    expect(feedbackRoot.querySelector("td").textContent).not.toContain("$");
 });
 
 test("question-info button toggles the floating panel", () => {
