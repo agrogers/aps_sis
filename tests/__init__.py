@@ -29,4 +29,5 @@ from . import test_exam_submission_answer_import
 from . import test_exam_submission_answer_prompt_upgrade
 from . import test_freeform_assessment
 from . import test_teacher_workload_profile
+from . import test_teacher_class_visibility
 from . import test_asctt_teacher_sync

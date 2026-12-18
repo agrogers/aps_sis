@@ -150,6 +150,9 @@
                             </group>
                         </page>
                         <page string="Classes">
+                            <button name="action_assign_classes" type="object"
+                                    string="Add Classes" icon="fa-plus" class="btn-secondary mb-2"
+                                    groups="aps_sis.group_aps_teacher"/>
                             <field name="show_all_classes" widget="local_storage_boolean"
                                    string="Show all academic years" nolabel="1"/>
                             <field name="class_ids" nolabel="1"
@@ -163,8 +166,8 @@
                                     <field name="subject_id"/>
                                     <field name="academic_year_id"/>
                                     <field name="enrollment_count"/>
-                                    <field name="teacher_ids" widget="many2many_tags" optional="hide"/>
-                                    <field name="assistant_teacher_ids" widget="many2many_tags" optional="hide"/>
+                                    <field name="teacher_ids" widget="many2many_tags"/>
+                                    <field name="assistant_teacher_ids" widget="many2many_tags"/>
                                 </list>
                             </field>
                         </page>

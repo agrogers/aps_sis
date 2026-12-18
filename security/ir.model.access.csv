@@ -114,6 +114,7 @@ access_aps_user_media_settings_student,aps.user.media.settings.student,model_aps
 access_aps_location_teacher,aps.location.teacher,model_aps_location,aps_sis.group_aps_teacher,1,1,1,1
 access_aps_location_student,aps.location.student,model_aps_location,aps_sis.group_aps_student,1,0,0,0
 access_aps_student_class_bulk_wizard_teacher,aps.student.class.bulk.wizard.teacher,model_aps_student_class_bulk_wizard,aps_sis.group_aps_teacher,1,1,1,1
+access_aps_teacher_class_assign_wizard_teacher,aps.teacher.class.assign.wizard.teacher,model_aps_teacher_class_assign_wizard,aps_sis.group_aps_teacher,1,1,1,1
 access_aps_class_tag_enrol_wizard_teacher,aps.class.tag.enrol.wizard.teacher,model_aps_class_tag_enrol_wizard,aps_sis.group_aps_teacher,1,1,1,1
 access_aps_submit_mark_wizard_teacher,aps.submit.mark.wizard.teacher,model_aps_submit_mark_wizard,aps_sis.group_aps_teacher,1,1,1,1
 access_aps_submit_mark_wizard_student,aps.submit.mark.wizard.student,model_aps_submit_mark_wizard,aps_sis.group_aps_student,1,1,1,1

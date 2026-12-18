@@ -317,6 +317,18 @@ class APSTeacher(models.Model):
                        ('assistant_teacher_ids', 'in', self.partner_id.id)],
         }
 
+    def action_assign_classes(self):
+        self.ensure_one()
+        return {
+            'type': 'ir.actions.act_window',
+            'name': 'Add Classes',
+            'res_model': 'aps.teacher.class.assign.wizard',
+            'view_mode': 'form',
+            'view_id': self.env.ref('aps_sis.view_aps_teacher_class_assign_wizard_form').id,
+            'target': 'new',
+            'context': {'default_teacher_id': self.id},
+        }
+
     def action_populate_from_contacts(self):
         """Create/restore teacher records for all partners with is_teacher=True."""
         Teacher = self.env['aps.teacher'].with_context(active_test=False)
