@@ -206,6 +206,76 @@ class TestFreeformAssessment(TransactionCase):
         self.assertEqual(result['maximum_mark'], 1)
         self.assertIn('The answer is correct.', result['feedback_html'])
 
+    def test_batch_adhoc_marking_replays_through_the_selected_batch_model(self):
+        provider = self.env['aps.ai.provider'].create({
+            'name': 'Freeform assessment OpenRouter provider',
+            'api_base_url': 'https://openrouter.ai/api/v1',
+        })
+        batch_model = self.env['aps.ai.model'].create({
+            'name': 'Freeform assessment batch model',
+            'model_key': 'test/freeform-assessment-batch',
+            'provider_id': provider.id,
+            'supports_vision': True,
+            'supports_batch': True,
+        })
+        resource = self._create_resource()
+        submission = self._create_submission(
+            resource,
+            '<img src="/web/image/112/page-1.png">',
+        )
+        run = self.env['aps.ai.run'].create({
+            'submission_id': submission.id,
+            'requested_by_id': self.env.user.id,
+            'state': 'running',
+            'batch_requested': True,
+            'batch_model_id': batch_model.id,
+        })
+        responses = [
+            self._page_response(self._question('Q1', 'Q1', 1, 1)),
+            {
+                'paper_total': {'awarded_marks': 1, 'maximum_marks': 1},
+                'groups': [
+                    {'question_number': 'Q1', 'awarded_marks': 1, 'maximum_marks': 1, 'summary': 'Correct.'},
+                ],
+                'summary': 'The answer is correct.',
+            },
+        ]
+        calls = []
+
+        def fake_execute(model, payload, request_type, **kwargs):
+            calls.append((
+                model.id,
+                model.env.context.get('aps_ai_batch_run_id'),
+                request_type,
+            ))
+            return self._router_result(responses[len(calls) - 1])
+
+        with (
+            patch.object(
+                type(batch_model),
+                '_prepare_feedback_image_with_reason',
+                autospec=True,
+                return_value=('data:image/png;base64,AA==', None),
+            ),
+            patch.object(
+                type(batch_model),
+                '_execute_logged_router_call',
+                autospec=True,
+                side_effect=fake_execute,
+            ),
+            patch.object(type(run), '_write_progress', autospec=True),
+            patch.object(type(run), '_commit_background_work', autospec=True),
+        ):
+            result = submission._generate_ai_feedback_result(ai_run=run)
+
+        self.assertEqual([call[0] for call in calls], [batch_model.id, batch_model.id])
+        self.assertEqual([call[1] for call in calls], [run.id, run.id])
+        self.assertEqual(
+            [call[2] for call in calls],
+            ['freeform_assessment_page', 'freeform_assessment_summary'],
+        )
+        self.assertEqual(result['score'], 1)
+
     def test_scanned_mode_does_not_queue_transcription_ocr(self):
         prompt = self._create_prompt('Freeform Assessment', 'Assess the answer.')
         ocr_tags = self.env['aps.resource.tags'].create([
@@ -236,6 +306,38 @@ class TestFreeformAssessment(TransactionCase):
 
         self.assertEqual(submission.ai_auto_mark_state, 'running')
         self.assertFalse(run.error_message)
+
+    def test_adhoc_exam_batch_mode_uses_vision_batch_for_auto_marking(self):
+        resource = self._create_resource()
+        self.assertEqual(resource.ai_mode, 'immediate')
+        resource.ai_mode = 'batch'
+        submission = self._create_submission(
+            resource,
+            '<img src="/web/image/104/page-1.png">',
+        )
+        batch_model = self.env['aps.ai.model'].create({
+            'name': 'Freeform assessment batch model',
+            'model_key': 'test/freeform-assessment-batch',
+            'provider_id': self.provider.id,
+            'supports_vision': True,
+            'supports_batch': True,
+        })
+        run_model = self.env['aps.ai.run']
+
+        with (
+            patch.object(
+                type(self.env['aps.ai.model']),
+                '_get_batch_generation_candidate',
+                return_value=batch_model,
+            ),
+            patch.object(type(run_model), '_assign_ai_queue_metadata', autospec=True),
+        ):
+            run = submission._cron_process_one_auto_ai_marking()
+
+        self.assertTrue(run.batch_requested)
+        self.assertEqual(run.batch_model_id, batch_model)
+        self.assertEqual(submission.ai_processing_run_id, run)
+        self.assertEqual(submission.ai_processing_status, run.status_message)
 
     def test_prompt_preview_shows_page_and_final_instructions(self):
         prompt = self._create_prompt('Freeform Assessment - Chemistry', 'Assess chemical reasoning.')

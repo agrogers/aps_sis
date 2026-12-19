@@ -79,6 +79,7 @@
                <header>
                     <field name="has_ai_feedback" invisible="1"/>
                     <field name="ai_action" invisible="1"/>
+                    <field name="ai_processing_status_error" invisible="1"/>
                     <field name="permit_resubmission" invisible="1"/>
                     <field name="due_status" invisible="1"/>
                     <field name="is_exam_condition_active" invisible="1"/>
@@ -106,7 +107,7 @@
                             type="object"
                             class="btn-primary"
                             groups="aps_sis.group_aps_student"
-                            invisible="state != 'assigned' or not ai_action or ai_action == 'none' or is_exam_condition_active or (due_status == 'locked' and not is_current_user_faculty)"/>
+                            invisible="state != 'assigned' or not ai_action or ai_action in ['none', 'mark_structured_exam'] or is_exam_condition_active or (due_status == 'locked' and not is_current_user_faculty)"/>
                     <button name="action_mark_submitted_next" string="Submit&gt;" type="object" class="btn-primary" invisible="state != 'assigned' or not is_current_user_faculty" context="{'generic_form_action': True, 'move_to_next_record': True, 'preserve_form_res_ids': True, 'success_toast_title': 'Done', 'success_toast_message': 'Processed 1 submission(s).', 'success_toast_type': 'success'}"/>
                     <button name="action_resubmit" string="Resubmit" type="object" class="btn-secondary" invisible="state in ['assigned'] or not permit_resubmission or is_exam_condition_active or (due_status == 'locked' and not is_current_user_faculty)"/>
                     <button name="action_mark_complete" string="Mark Complete" type="object" class="btn-primary" invisible="state not in ['assigned'] or not is_current_user_faculty"/>
@@ -118,6 +119,15 @@
                     <widget name="web_ribbon" title="On-Time" bg_color="bg-info" invisible="due_status != 'on-time'"/> 
                     <widget name="web_ribbon" title="Early" bg_color="bg-success" invisible="due_status != 'early'"/> 
                     <widget name="web_ribbon" title="Locked" bg_color="bg-secondary" invisible="due_status != 'locked'"/>
+
+                    <div class="alert alert-info" role="status"
+                         invisible="not ai_processing_status or ai_processing_status_error">
+                        <field name="ai_processing_status" nolabel="1" readonly="1"/>
+                    </div>
+                    <div class="alert alert-warning" role="alert"
+                         invisible="not ai_processing_status or not ai_processing_status_error">
+                        <field name="ai_processing_status" nolabel="1" readonly="1"/>
+                    </div>
                     
                     <group col="12">
                         <group colspan="8">
@@ -234,13 +244,13 @@
                                 <div class="col-lg-11">
                                     <field name="feedback" nolabel="1" placeholder="Feedback on this submission." invisible="not answer"/>
                                 </div>
-                                <div class="col-lg-1 d-flex flex-column gap-2" invisible="not is_current_user_faculty or ai_action in ['none']">
+                                <div class="col-lg-1 d-flex flex-column gap-2" invisible="not is_current_user_faculty or ai_action in ['none', 'mark_structured_exam']">
                                     <button name="action_start_mark_with_ai"
                                             string="Mark AI"
                                             type="object"
                                             class="btn-primary"
                                             groups="aps_sis.group_aps_teacher"
-                                            invisible="not is_current_user_faculty or ai_action in ['none']"/>
+                                            invisible="not is_current_user_faculty or ai_action in ['none', 'mark_structured_exam']"/>
                                     <field name="ai_override_model_id"
                                            options="{'no_create': True, 'no_open': True}"
                                            placeholder="Default model"
@@ -251,13 +261,13 @@
                                             type="object"
                                             class="btn-secondary"
                                             groups="aps_sis.group_aps_teacher"
-                                            invisible="not is_current_user_faculty or state != 'submitted' or ai_action in ['none','manual']"/>
+                                            invisible="not is_current_user_faculty or state != 'submitted' or ai_action in ['none','manual','mark_structured_exam']"/>
                                     <button name="action_batch_queue"
                                             string="Batch Queue"
                                             type="object"
                                             class="btn-secondary"
                                             groups="aps_sis.group_aps_teacher"
-                                            invisible="not is_current_user_faculty or state != 'submitted' or ai_action in ['none','manual','mark_scanned_exam']"/>
+                                            invisible="not is_current_user_faculty or state != 'submitted' or ai_action in ['none','manual','mark_scanned_exam','mark_structured_exam']"/>
                                 </div>
                             </div>
 

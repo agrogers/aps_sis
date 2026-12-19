@@ -5,6 +5,7 @@ import { _t } from "@web/core/l10n/translation";
 import { Dialog } from "@web/core/dialog/dialog";
 
 const MIN_SIZE = 8;
+const PAGE_CARDS_SCROLL_STORAGE_PREFIX = "aps_exam_section_editor_page_cards_scroll";
 
 export class ExamSectionPagePicker extends Component {
     static template = "aps_sis.ExamSectionPagePicker";
@@ -50,6 +51,7 @@ export class ExamSectionRegionEditor extends Component {
         this.notification = useService("notification");
         this.action = useService("action");
         this.dialog = useService("dialog");
+        this.pageCards = useRef("pageCards");
         this.state = useState({
             data: null,
             selected: null,
@@ -70,7 +72,41 @@ export class ExamSectionRegionEditor extends Component {
             const sectionId = this.props.action?.params?.section_id;
             await this.loadSection(sectionId);
         });
-        onWillUnmount(() => window.clearTimeout(this.labelSaveTimer));
+        onMounted(() => this._restorePageCardsScroll());
+        onWillUnmount(() => {
+            this._savePageCardsScroll();
+            window.clearTimeout(this.labelSaveTimer);
+        });
+    }
+
+    _pageCardsScrollStorageKey() {
+        const importId = this.state.data?.import_id;
+        return importId === undefined || importId === null
+            ? null
+            : `${PAGE_CARDS_SCROLL_STORAGE_PREFIX}:${importId}`;
+    }
+
+    _restorePageCardsScroll() {
+        const storageKey = this._pageCardsScrollStorageKey();
+        const savedScrollTop = storageKey ? window.localStorage.getItem(storageKey) : null;
+        if (savedScrollTop === null || !this.pageCards.el) {
+            return;
+        }
+        const scrollTop = Number(savedScrollTop);
+        if (Number.isFinite(scrollTop) && scrollTop >= 0) {
+            this.pageCards.el.scrollTop = scrollTop;
+        }
+    }
+
+    _savePageCardsScroll(element = this.pageCards.el) {
+        const storageKey = this._pageCardsScrollStorageKey();
+        if (storageKey && element) {
+            window.localStorage.setItem(storageKey, String(element.scrollTop));
+        }
+    }
+
+    onCardsScroll(event) {
+        this._savePageCardsScroll(event.currentTarget);
     }
 
     async loadSection(sectionId) {

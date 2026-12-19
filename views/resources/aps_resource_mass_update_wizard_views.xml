@@ -202,6 +202,13 @@
 
                                     <group colspan="4"><span class="o_form_label fw-bold">AI OPTIONS</span></group><group colspan="8"/>
                                     <group colspan="4"><field name="update_ai_action" nolabel="1" widget="boolean_toggle"/><label for="update_ai_action" class="mb-0">AI Action</label></group>                                    <group colspan="8"><field name="ai_action_value" invisible="not update_ai_action"/></group>
+                                    <group colspan="4">
+                                        <field name="update_ai_mode" nolabel="1" widget="boolean_toggle"/>
+                                        <label for="update_ai_mode" class="mb-0">AI Mode</label>
+                                    </group>
+                                    <group colspan="8">
+                                        <field name="ai_mode_value" invisible="not update_ai_mode"/>
+                                    </group>
                                     <group colspan="4"><field name="update_ai_test_prompt" nolabel="1" widget="boolean_toggle"/><label for="update_ai_test_prompt" class="mb-0">Test Prompt</label></group><group colspan="8"><field name="ai_test_prompt_value" widget="boolean_toggle" invisible="not update_ai_test_prompt"/></group>
                                     <group colspan="4"><field name="update_ai_prompt_ids" nolabel="1" widget="boolean_toggle"/><label for="update_ai_prompt_ids" class="mb-0">AI Prompts</label></group>
                                     <group colspan="8"><field name="ai_prompt_ids_value" widget="many2many_tags" invisible="not update_ai_prompt_ids"/></group>

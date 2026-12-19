@@ -107,6 +107,24 @@ class TestSplitLeafBlockSegments(TransactionCase):
         texts = self._texts('First, second, third.')
         self.assertEqual(len(texts), 1)
 
+    def test_common_logical_connectors_split_long_clauses(self):
+        connectors = (
+            'and', 'because', 'therefore', 'but', 'while', 'although', 'though',
+            'whereas', 'yet', 'however', 'so', 'consequently', 'thus',
+            'as a result', 'if', 'unless', 'when', 'before', 'after', 'until',
+            'once', 'or',
+        )
+        first_clause = 'The first part of the sentence is quite clear'
+        second_clause = 'the second part of the sentence is also quite clear.'
+
+        for connector in connectors:
+            with self.subTest(connector=connector):
+                texts = self._texts(f'{first_clause} {connector} {second_clause}')
+                self.assertEqual(texts, [
+                    first_clause,
+                    f'{connector} {second_clause}',
+                ])
+
     # ------------------------------------------------------------------
     # Multi-line text
     # ------------------------------------------------------------------

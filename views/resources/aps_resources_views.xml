@@ -255,8 +255,10 @@
                                 </group>
                                 <group string="TECHNICAL" colspan="4">
                                     <label for="id" string="Resource ID"/>
-                                    <field name="id" readonly="1"/>
+                                    <field name="id" readonly="1" nolabel="1"/>
                                     <field name="ai_action"/>
+                                    <field name="ai_mode"
+                                           invisible="ai_action not in ['mark_scanned_exam', 'mark_structured_exam']"/>
                                     <field name="points_scale"/>
                                     <field name="allow_subject_editing" widget="boolean_toggle"  />
                                     <field name="show_in_hierarchy" widget="boolean_toggle"/>
@@ -470,7 +472,7 @@
                             </group>
                             <!-- Info box explaining how the AI Instructions tab works -->
                             <group>
-                                <group invisible="ai_action == 'mark_scanned_exam'">
+                                <group invisible="ai_action in ['mark_scanned_exam', 'mark_structured_exam']">
                                     <field name="ai_use_model_answer" widget="boolean_toggle" readonly="not is_aps_manager"/>
                                     <field name="ai_use_question" widget="boolean_toggle" readonly="not is_aps_manager"/>
                                     <field name="ai_use_notes" widget="boolean_toggle" readonly="not is_aps_manager"/>
@@ -483,8 +485,8 @@
                                 <group>
                                     <field name="ai_model_ids" widget="many2many_tags" options="{'no_create': True, 'no_open': True}" readonly="not is_aps_manager"/>
                                     <field name="has_multiple_ai_models" invisible="1"/>
-                                    <field name="ai_merge_responses" widget="boolean_toggle" invisible="ai_action == 'mark_scanned_exam' or not has_multiple_ai_models" readonly="not is_aps_manager"/>
-                                    <field name="ai_merge_response_chunks" widget="boolean_toggle" invisible="ai_action == 'mark_scanned_exam' or not has_multiple_ai_models or not ai_targeted_feedback" readonly="not is_aps_manager"/>
+                                    <field name="ai_merge_responses" widget="boolean_toggle" invisible="ai_action in ['mark_scanned_exam', 'mark_structured_exam'] or not has_multiple_ai_models" readonly="not is_aps_manager"/>
+                                    <field name="ai_merge_response_chunks" widget="boolean_toggle" invisible="ai_action in ['mark_scanned_exam', 'mark_structured_exam'] or not has_multiple_ai_models or not ai_targeted_feedback" readonly="not is_aps_manager"/>
                                     <field name="ai_model_id" string="Fallback AI Model" options="{'no_create': True, 'no_open': True}" invisible="has_multiple_ai_models" readonly="not is_aps_manager"/>
                                     <field name="ai_prompt_ids" widget="clickable_many2many_tags" options="{'no_create': False, 'no_create_edit': False, 'color_field': 'color'}" readonly="not is_aps_manager"/>
                                     <field name="ai_test_prompt" widget="boolean_toggle"/>
@@ -505,7 +507,7 @@
                             <group invisible="ai_action != 'mark_scanned_exam'">
                                 <div class="alert alert-info" role="alert">
                                     <p>
-                                        Scanned-exam marking works without an attached prompt. Optionally attach enabled
+                                        Adhoc exam marking works without an attached prompt. Optionally attach enabled
                                         prompts whose names contain <strong>Freeform Assessment</strong> to add
                                         resource-specific instructions; the module includes a general guidance prompt.
                                         Paste every scanned page into the student's answer in page order.
@@ -519,12 +521,21 @@
                                     </p>
                                 </div>
                             </group>
-                            <group string="Instructions Specific to this Resource" invisible="ai_action == 'mark_scanned_exam'">
+                            <group invisible="ai_action != 'mark_structured_exam'">
+                                <div class="alert alert-info" role="alert">
+                                    Structured exam processing detects answer regions in the submitted images, crops
+                                    each answer, and matches it to the corresponding question resource and student
+                                    submission. Make sure the required question resources and submissions exist first.
+                                </div>
+                            </group>
+                            <group string="Instructions Specific to this Resource"
+                                   invisible="ai_action in ['mark_scanned_exam', 'mark_structured_exam']">
                                 <field name="ai_instructions" nolabel="1"
                                     placeholder="Provide instructions for AI-assisted actions related to this resource. For example, you can ask the AI to generate a model answer based on the question, or to provide feedback on a student's submission."
                                     readonly="not is_aps_manager"/>
                             </group>
-                            <group string="Help: Sample Marking and Word Count" invisible="ai_action == 'mark_scanned_exam'">
+                            <group string="Help: Sample Marking and Word Count"
+                                   invisible="ai_action in ['mark_scanned_exam', 'mark_structured_exam']">
                                 <div class="alert alert-info" role="alert">
                                     <p>
                                         Attach one of the special prompts below to enable its sample-based marking workflow.

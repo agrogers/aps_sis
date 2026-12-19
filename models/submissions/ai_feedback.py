@@ -18,12 +18,15 @@ _AUTO_MARK_ENABLED_ACTIONS = (
     'mark_submission',
     'mark_submission_use_answer',
     'mark_scanned_exam',
+    'mark_structured_exam',
 )
 _AUTO_MARK_MAX_ATTEMPTS = 3
 _AUI_SKIP_CHANNEL_FORWARD_CTX = 'aui_skip_channel_forward'
 _SKIP_AUTO_AI_MARKING_CTX = 'aps_skip_auto_ai_marking'
 _SKIP_SUBMISSION_OCR_CTX = 'aps_skip_submission_ocr'
 _FREEFORM_ASSESSMENT_ACTION = 'mark_scanned_exam'
+_STRUCTURED_EXAM_ACTION = 'mark_structured_exam'
+_EXAM_ANSWER_IMPORT_PROCESSOR = 'exam_submission_answers'
 _FREEFORM_TOC_PLACEHOLDER = (
     '<div data-embedded="tableOfContent" '
     'data-oe-protected="true" contenteditable="false"></div>'
@@ -39,6 +42,21 @@ class APSResourceSubmissionAIFeedback(models.Model):
     _inherit = ['aps.resource.submission', 'aps.ai.feedback.storage.mixin']
 
     ai_action = fields.Selection(related='resource_id.ai_action', readonly=True)
+    ai_mode = fields.Selection(related='resource_id.ai_mode', readonly=True)
+    ai_processing_run_id = fields.Many2one(
+        'aps.ai.run',
+        string='Current AI Run',
+        readonly=True,
+        copy=False,
+        ondelete='set null',
+    )
+    ai_processing_status = fields.Char(
+        string='AI Processing Status',
+        compute='_compute_ai_processing_status',
+    )
+    ai_processing_status_error = fields.Boolean(
+        compute='_compute_ai_processing_status',
+    )
     ai_instructions = fields.Html(related='resource_id.ai_instructions', readonly=True)
     ai_prompt_ids = fields.Many2many('ai_prompts', related='resource_id.ai_prompt_ids', readonly=True)
     ai_use_model_answer = fields.Boolean(related='resource_id.ai_use_model_answer', readonly=True)
@@ -109,6 +127,94 @@ class APSResourceSubmissionAIFeedback(models.Model):
 
     def _get_ai_run_link_field(self):
         return 'submission_id'
+
+    @api.depends(
+        'state',
+        'ai_action',
+        'ai_auto_mark_state',
+        'ai_auto_mark_last_error',
+        'ai_processing_run_id.state',
+        'ai_processing_run_id.status_message',
+        'ai_processing_run_id.error_message',
+        'ai_processing_run_id.processor_key',
+        'ai_processing_run_id.batch_requested',
+        'ai_processing_run_id.batch_waiting_log_id.state',
+    )
+    def _compute_ai_processing_status(self):
+        for submission in self:
+            submission.ai_processing_status = False
+            submission.ai_processing_status_error = False
+            if (
+                submission.state != 'submitted'
+                or submission.ai_action not in (
+                    _FREEFORM_ASSESSMENT_ACTION,
+                    _STRUCTURED_EXAM_ACTION,
+                )
+            ):
+                continue
+
+            is_error = False
+            run = submission.sudo().ai_processing_run_id
+            expected_processor = (
+                _EXAM_ANSWER_IMPORT_PROCESSOR
+                if submission.ai_action == _STRUCTURED_EXAM_ACTION
+                else 'standard'
+            )
+            if run and run.processor_key == expected_processor:
+                if run.state == 'awaiting_batch':
+                    call_state = run.batch_waiting_log_id.state
+                    if call_state == 'batch_submitted':
+                        status = _('Submitted to an AI batch; waiting for results.')
+                    elif call_state == 'batch_queued':
+                        status = _('Waiting for the AI batch to be submitted.')
+                    elif call_state == 'success':
+                        status = _('AI batch results received; applying them.')
+                    else:
+                        status = _('Waiting for the AI batch result.')
+                elif run.state == 'queued':
+                    status = run.status_message or (
+                        _('Waiting for AI batch dispatch.')
+                        if run.batch_requested
+                        else _('AI processing is queued.')
+                    )
+                elif run.state == 'running':
+                    status = (
+                        _('Importing student answers.')
+                        if submission.ai_action == _STRUCTURED_EXAM_ACTION
+                        else _('AI is marking this submission.')
+                    )
+                elif run.state == 'completed':
+                    status = (
+                        _('Student answer import completed.')
+                        if submission.ai_action == _STRUCTURED_EXAM_ACTION
+                        else _('AI marking completed.')
+                    )
+                elif run.state == 'failed':
+                    detail = run.error_message or run.status_message
+                    status = _('AI processing failed: %s') % detail if detail else _('AI processing failed.')
+                    is_error = True
+                elif run.state == 'skipped':
+                    status = run.status_message or _('AI processing was skipped.')
+                else:
+                    status = run.status_message or False
+            elif submission.ai_auto_mark_state == 'pending':
+                status = _('AI processing is queued.')
+            elif submission.ai_auto_mark_state == 'retry':
+                status = _('AI processing is scheduled to retry.')
+            elif submission.ai_auto_mark_state == 'awaiting_batch':
+                status = _('Waiting for the AI batch result.')
+            elif submission.ai_auto_mark_state == 'running':
+                status = _('AI is processing this submission.')
+            elif submission.ai_auto_mark_state == 'failed':
+                detail = submission.ai_auto_mark_last_error
+                status = _('AI processing failed: %s') % detail if detail else _('AI processing failed.')
+                is_error = True
+            elif submission.ai_auto_mark_state == 'completed':
+                status = _('AI processing completed.')
+            else:
+                status = False
+            submission.ai_processing_status = status
+            submission.ai_processing_status_error = is_error
 
     @api.model_create_multi
     def create(self, vals_list):
@@ -207,7 +313,10 @@ class APSResourceSubmissionAIFeedback(models.Model):
 
     @api.model
     def _get_resource_submission_ocr_mode(self, resource):
-        if not resource or resource.ai_action == _FREEFORM_ASSESSMENT_ACTION:
+        if not resource or resource.ai_action in (
+            _FREEFORM_ASSESSMENT_ACTION,
+            _STRUCTURED_EXAM_ACTION,
+        ):
             return False
         tag_names = {
             (tag.name or '').strip().casefold()
@@ -799,6 +908,22 @@ class APSResourceSubmissionAIFeedback(models.Model):
         for record in self:
             if not record._is_auto_ai_marking_enabled():
                 continue
+            if record.ai_action == _STRUCTURED_EXAM_ACTION:
+                if record.ai_auto_mark_state in (
+                    'pending', 'running', 'awaiting_batch', 'retry', 'completed',
+                ):
+                    continue
+                record.sudo().write({
+                    'ai_auto_mark_state': 'pending',
+                    'ai_auto_mark_attempt_count': 0,
+                    'ai_auto_mark_last_error': False,
+                    'ai_auto_mark_run_id': False,
+                    'ai_processing_run_id': False,
+                })
+                record._post_auto_ai_note(
+                    _('Structured exam answer import was queued when the submission was submitted.')
+                )
+                continue
             if record._has_pending_submission_ocr():
                 record.sudo().write({'ai_auto_mark_state': 'pending'})
                 continue
@@ -821,6 +946,7 @@ class APSResourceSubmissionAIFeedback(models.Model):
                 'ai_auto_mark_attempt_count': 0,
                 'ai_auto_mark_last_error': False,
                 'ai_auto_mark_run_id': False,
+                'ai_processing_run_id': False,
             })
             record._post_auto_ai_note(_('Automatic AI marking was queued when the submission was submitted.'))
 
@@ -1081,6 +1207,31 @@ class APSResourceSubmissionAIFeedback(models.Model):
             ('state', 'in', ('queued', 'running', 'awaiting_batch')),
         ], limit=1, order='create_date desc, id desc')
 
+    def _supersede_active_batch_ai_runs(self):
+        self.ensure_one()
+        runs = self.env['aps.ai.run'].sudo().search([
+            ('submission_id', '=', self.id),
+            ('batch_requested', '=', True),
+            ('state', 'in', ('queued', 'running', 'awaiting_batch')),
+        ])
+        for run in runs:
+            run._supersede_batch_run()
+        reset_automatic_state = bool(
+            (self.ai_auto_mark_run_id and self.ai_auto_mark_run_id in runs)
+            or (
+                not self.ai_auto_mark_run_id
+                and self.ai_auto_mark_state in ('pending', 'retry', 'awaiting_batch')
+            )
+        )
+        if reset_automatic_state:
+            self.sudo().write({
+                'ai_auto_mark_state': 'idle',
+                'ai_auto_mark_attempt_count': 0,
+                'ai_auto_mark_last_error': False,
+                'ai_auto_mark_run_id': False,
+            })
+        return runs
+
     def _start_ai_marking_background_run(
         self, request_origin='manual', attempt_number=0, queued_for_dispatch=False,
         batch_model=False, batch_input_fingerprint=False,
@@ -1090,13 +1241,17 @@ class APSResourceSubmissionAIFeedback(models.Model):
             raise UserError(_('This submission is waiting for its background OCR attempt to finish.'))
         active_run = self._get_active_ai_run()
         if active_run:
+            self.sudo().write({'ai_processing_run_id': active_run.id})
             return active_run, False
 
         run_values = {
             'submission_id': self.id,
             'requested_by_id': self._get_ai_run_requested_by_id(request_origin),
             'state': 'queued',
-            'status_message': _('Queued and waiting to start...'),
+            'status_message': (
+                _('Queued and waiting for AI Batch dispatch...')
+                if batch_model else _('Queued and waiting to start...')
+            ),
             'request_origin': request_origin,
             'attempt_number': attempt_number or 0,
             'queued_for_dispatch': queued_for_dispatch,
@@ -1109,6 +1264,7 @@ class APSResourceSubmissionAIFeedback(models.Model):
                 'batch_input_fingerprint': batch_input_fingerprint,
             })
         run = self.env['aps.ai.run'].sudo().create(run_values)
+        self.sudo().write({'ai_processing_run_id': run.id})
         if queued_for_dispatch:
             run._assign_ai_queue_metadata()
         if request_origin == 'automatic':
@@ -1134,7 +1290,23 @@ class APSResourceSubmissionAIFeedback(models.Model):
         attempt_number = (self.ai_auto_mark_attempt_count or 0) + 1
         batch_model = False
         previous_run = self.ai_auto_mark_run_id
-        if previous_run and previous_run.batch_requested:
+        if self.ai_action == _FREEFORM_ASSESSMENT_ACTION and self.ai_mode == 'batch':
+            batch_model = self.env['aps.ai.model']._get_batch_generation_candidate(
+                require_vision=True,
+            )
+            if not batch_model:
+                self.sudo().write({
+                    'ai_auto_mark_state': 'failed',
+                    'ai_auto_mark_last_error': _(
+                        'No enabled OpenRouter Batch model with vision support is available for this exam.'
+                    ),
+                })
+                return False
+        elif (
+            self.ai_action != _FREEFORM_ASSESSMENT_ACTION
+            and previous_run
+            and previous_run.batch_requested
+        ):
             batch_model = previous_run.batch_model_id
             if (
                 not batch_model
@@ -1180,7 +1352,7 @@ class APSResourceSubmissionAIFeedback(models.Model):
         self.ensure_one()
         if not self._is_auto_ai_marking_enabled():
             raise UserError(_('Automatic AI marking is not enabled for this submission.'))
-        if self.ai_action in ('none', 'manual', 'mark_scanned_exam'):
+        if self.ai_action in ('none', 'manual', 'mark_scanned_exam', 'mark_structured_exam'):
             raise UserError(_('This submission does not use a batch-supported marking action.'))
         if self._answer_requires_ocr() or self._has_pending_submission_ocr():
             raise UserError(_('Required OCR must finish before this answer can be batch-marked.'))
@@ -1258,6 +1430,10 @@ class APSResourceSubmissionAIFeedback(models.Model):
             raise UserError(_('Only faculty members can requeue automatic AI marking.'))
         if not self._is_auto_ai_marking_enabled():
             raise UserError(_('Automatic AI marking is not enabled for this submission.'))
+        if self.ai_action == _STRUCTURED_EXAM_ACTION:
+            raise UserError(_(
+                'Use Import Student Answers to retry a structured exam import.'
+            ))
 
         active_run = self._get_active_ai_run()
         if active_run:
@@ -1280,6 +1456,7 @@ class APSResourceSubmissionAIFeedback(models.Model):
             'ai_auto_mark_attempt_count': 0,
             'ai_auto_mark_last_error': False,
             'ai_auto_mark_run_id': False,
+            'ai_processing_run_id': False,
             'feedback': self._build_auto_ai_requeued_feedback(),
         })
         self._post_auto_ai_note(_('Automatic AI marking was manually requeued.'))
@@ -1316,6 +1493,28 @@ class APSResourceSubmissionAIFeedback(models.Model):
         if not self._is_auto_ai_marking_enabled():
             self._reset_auto_ai_marking_state()
             return False
+        if self.ai_action == _STRUCTURED_EXAM_ACTION:
+            active_run = self._get_active_ai_run()
+            if active_run:
+                self.sudo().write({
+                    'ai_auto_mark_state': (
+                        'awaiting_batch'
+                        if active_run.state == 'awaiting_batch'
+                        else 'running' if active_run.state == 'running' else 'pending'
+                    ),
+                    'ai_auto_mark_run_id': active_run.id,
+                    'ai_processing_run_id': active_run.id,
+                })
+                return active_run
+            if self.ai_auto_mark_attempt_count >= _AUTO_MARK_MAX_ATTEMPTS:
+                if self.ai_auto_mark_state != 'failed':
+                    self._handle_auto_ai_run_failure(
+                        None,
+                        self.ai_auto_mark_last_error
+                        or _('Automatic structured exam import exceeded the retry limit.'),
+                    )
+                return False
+            return self._start_auto_structured_exam_import()
         if self.ai_last_model_id:
             self.sudo().write({
                 'ai_auto_mark_state': 'completed',
@@ -1358,6 +1557,14 @@ class APSResourceSubmissionAIFeedback(models.Model):
             vals.update({
                 'ai_auto_mark_state': 'failed',
             })
+            if self.ai_action == _STRUCTURED_EXAM_ACTION:
+                self.sudo().write(vals)
+                self._post_auto_ai_note(
+                    _('Automatic structured exam import failed after %s attempts. Last error: %s')
+                    % (_AUTO_MARK_MAX_ATTEMPTS, escape(error_text))
+                )
+                self._notify_auto_ai_failure_to_managers(error_text)
+                return
             if self.ai_action == _FREEFORM_ASSESSMENT_ACTION and self.feedback:
                 vals['feedback'] = '%s<p><strong>%s</strong> %s</p>' % (
                     self.feedback,
@@ -1394,6 +1601,19 @@ class APSResourceSubmissionAIFeedback(models.Model):
         )
 
         model = self._get_freeform_assessment_model(ai_run)
+        if ai_run and ai_run.batch_requested:
+            call_logs = self.env['aps.ai.call.log'].sudo().search([
+                ('batch_run_model', '=', ai_run._name),
+                ('batch_run_id', '=', ai_run.id),
+                ('state', '=', 'success'),
+                ('batch_disposition', '=', 'pending'),
+            ], order='id asc')
+            model = model.with_user(ai_run.requested_by_id).with_context(
+                aps_ai_batch_run_model=ai_run._name,
+                aps_ai_batch_run_id=ai_run.id,
+                aps_ai_batch_replay_log_ids=call_logs.ids,
+                aps_ai_batch_replayed_log_ids=[],
+            )
         image_sources = self.env['aps.ai.model']._feedback_html_image_sources(self.answer or '')
         if not image_sources:
             raise UserError(_('Add at least one scanned exam page image to the student answer.'))
@@ -1556,6 +1776,21 @@ class APSResourceSubmissionAIFeedback(models.Model):
 
     def _get_freeform_assessment_model(self, ai_run=None):
         AIModel = self.env['aps.ai.model']
+        if ai_run and ai_run.batch_requested:
+            model = ai_run.batch_model_id
+            if (
+                not model
+                or not model.enabled
+                or not model.provider_id.enabled
+                or not model.supports_batch
+                or not model.supports_vision
+                or not model.provider_id._is_openrouter()
+            ):
+                raise UserError(_(
+                    'The selected OpenRouter Batch model must be enabled and support both vision and batch input.'
+                ))
+            return model.with_user(self.env.uid)
+
         override = ai_run.override_model_id if ai_run else self.ai_override_model_id
         if override:
             model = override.with_user(self.env.uid)
@@ -2226,6 +2461,11 @@ class APSResourceSubmissionAIFeedback(models.Model):
 
     def _start_marking_with_ai(self):
         self.ensure_one()
+        if self.ai_action == _STRUCTURED_EXAM_ACTION:
+            raise UserError(_(
+                'Structured exam submissions use Import Student Answers instead of standard AI marking.'
+            ))
+        self._supersede_active_batch_ai_runs()
         pending_images = self._get_pending_submission_ocr_image_matches(self.answer)
         if self._submission_ocr_is_enabled() and pending_images:
             fingerprint = self._get_submission_ocr_fingerprint()
@@ -2273,7 +2513,7 @@ class APSResourceSubmissionAIFeedback(models.Model):
         self._validate_ai_marking_request()
         if self.state != 'submitted':
             raise UserError(_('Only submitted submissions can be queued for batch marking.'))
-        if self.ai_action in ('none', 'manual', 'mark_scanned_exam'):
+        if self.ai_action in ('none', 'manual', 'mark_scanned_exam', 'mark_structured_exam'):
             raise UserError(_('Batch Queue is only available for standard AI submission marking.'))
         if self._answer_requires_ocr():
             if self._has_pending_submission_ocr():
@@ -2334,6 +2574,7 @@ class APSResourceSubmissionAIFeedback(models.Model):
             'batch_model_id': batch_model.id,
             'batch_input_fingerprint': self._get_ai_batch_marking_fingerprint(batch_model),
         })
+        self.sudo().write({'ai_processing_run_id': run.id})
         run._queue_background_processing()
         return self._build_ai_run_notification(
             run,
@@ -2354,8 +2595,31 @@ class APSResourceSubmissionAIFeedback(models.Model):
             raise UserError(_('Only assigned submissions can be submitted and marked.'))
         if not self.ai_action or self.ai_action == 'none':
             raise UserError(_('AI marking is not enabled for this submission.'))
+        if self.ai_action == _STRUCTURED_EXAM_ACTION:
+            raise UserError(_(
+                'Structured exam submissions are imported automatically when submitted.'
+            ))
         if self.is_exam_condition_active:
             raise UserError(_('AI marking is not available during exam conditions.'))
 
         self.action_mark_submitted()
+        if self.ai_action == _FREEFORM_ASSESSMENT_ACTION and self.ai_mode == 'batch':
+            run = self._cron_process_one_auto_ai_marking()
+            if run:
+                return self._build_ai_run_notification(
+                    run,
+                    _('Batch Marking Queued'),
+                    _('The submission will be sent in the next AI Batch dispatch cycle.'),
+                )
+            return {
+                'type': 'ir.actions.client',
+                'tag': 'display_notification',
+                'params': {
+                    'title': _('Batch Marking Not Started'),
+                    'message': self.ai_auto_mark_last_error or _(
+                        'The submission could not be queued for AI Batch processing.'
+                    ),
+                    'type': 'warning',
+                },
+            }
         return self._start_marking_with_ai()

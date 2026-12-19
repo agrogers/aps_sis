@@ -15,6 +15,17 @@ HAS_ANSWER_SELECTION = [
     ('use_parent', 'Use Parent'),
 ]
 
+
+def _ai_action_selection(_model):
+    return [
+        ('none', 'None'),
+        ('mark_submission', 'Mark Submission'),
+        ('mark_scanned_exam', 'Mark Adhoc Exam'),
+        ('mark_structured_exam', 'Mark Structured Exam'),
+        ('manual', 'Manual Action'),
+    ]
+
+
 # Maps toggle field name → prompt message_section for section-based
 # prompt shortcut toggles on the AI Instructions tab.
 _AI_SECTION_TOGGLES = [
@@ -237,14 +248,16 @@ class APSResource(models.Model):
             else:
                 resource.ai_score_percent = False
     
-    ai_action = fields.Selection([
-        ('none', 'None'),
-        ('mark_submission', 'Mark Submission'),
-        ('mark_submission_use_answer', '--Dont Use---'),
-        ('mark_scanned_exam', 'Mark Scanned Exam'),
-        ('manual', 'Manual Action'),
-    ], string='AI Action', default='none', required=True, tracking=True,
-        help='Mark Scanned Exam reads ordered page images using the first available vision-capable AI model. Optional enabled prompts named Freeform Assessment add resource-specific instructions.')
+    ai_action = fields.Selection(
+        _ai_action_selection,
+        string='AI Action', default='none', required=True, tracking=True,
+        help="'Mark Adhoc Exam' is used when the exam has not been recreated in Apex as individual resources (ie via Exam Import). It processes submission images and attempts to identify each question and student answer, then mark the response. 'Mark Structured Exam' assumes the exam has already been imported and that there is a resource for each question. It detects and crops answers, then matches them to the corresponding existing student submissions.")
+
+    ai_mode = fields.Selection([
+        ('immediate', 'Immediate'),
+        ('batch', 'Batch'),
+    ], string='AI Mode', default='immediate', required=True, tracking=True,
+        help='Choose whether submitted Adhoc and Structured exams are processed immediately or sent through the AI batch workflow. Performing a manual immediate marking action on individual submissions will override this setting.')
 
     ai_active_prompts = fields.Many2many(
         'ai_prompts',

@@ -67,6 +67,28 @@ class TestAutomaticAiRunQueue(TransactionCase):
         })
         return call_log
 
+    def _create_active_batch_run(self, submission, model, call_state):
+        run = self.env['aps.ai.run'].create({
+            'submission_id': submission.id,
+            'requested_by_id': self.env.user.id,
+            'state': 'awaiting_batch',
+            'batch_requested': True,
+            'batch_model_id': model.id,
+            'batch_input_fingerprint': submission._get_ai_batch_marking_fingerprint(model),
+        })
+        call_log = self._create_batch_success_log(model, run.id)
+        call_log.write({
+            'state': call_state,
+            'batch_request_payload': '{}',
+        })
+        run.write({'batch_waiting_log_id': call_log.id})
+        submission.write({
+            'ai_auto_mark_state': 'awaiting_batch',
+            'ai_auto_mark_run_id': run.id,
+            'ai_processing_run_id': run.id,
+        })
+        return run, call_log
+
     def test_cron_queues_candidates_on_shared_dispatcher(self):
         submissions = self._create_submissions(21)
         submission_model = self.env['aps.resource.submission']
@@ -419,6 +441,94 @@ class TestAutomaticAiRunQueue(TransactionCase):
         self.assertEqual(run.state, 'skipped')
         self.assertEqual(call_log.state, 'success')
         self.assertEqual(call_log.batch_disposition, 'ignored_superseded')
+
+    def test_immediate_marking_cancels_batch_request_before_dispatch(self):
+        if not self.env['aps.teacher'].search([
+            ('partner_id', '=', self.env.user.partner_id.id),
+        ], limit=1):
+            self.env['aps.teacher'].create({
+                'partner_id': self.env.user.partner_id.id,
+            })
+        submission = self._create_submissions(1)
+        model = self._create_batch_model()
+        batch_run, call_log = self._create_active_batch_run(
+            submission,
+            model,
+            'batch_queued',
+        )
+        run_model = self.env['aps.ai.run']
+
+        with patch.object(type(run_model), '_queue_background_processing', autospec=True):
+            submission.action_start_mark_with_ai()
+
+        self.assertEqual(batch_run.state, 'skipped')
+        self.assertEqual(call_log.state, 'cancelled')
+        self.assertEqual(call_log.batch_disposition, 'cancelled')
+        self.assertFalse(call_log.batch_request_payload)
+        self.assertFalse(submission.ai_processing_run_id.batch_requested)
+
+    def test_immediate_marking_ignores_already_submitted_batch_result(self):
+        if not self.env['aps.teacher'].search([
+            ('partner_id', '=', self.env.user.partner_id.id),
+        ], limit=1):
+            self.env['aps.teacher'].create({
+                'partner_id': self.env.user.partner_id.id,
+            })
+        submission = self._create_submissions(1)
+        model = self._create_batch_model()
+        batch_run, call_log = self._create_active_batch_run(
+            submission,
+            model,
+            'batch_submitted',
+        )
+        run_model = self.env['aps.ai.run']
+
+        with patch.object(type(run_model), '_queue_background_processing', autospec=True):
+            submission.action_start_mark_with_ai()
+
+        self.assertEqual(batch_run.state, 'skipped')
+        self.assertEqual(call_log.state, 'batch_submitted')
+        self.assertEqual(call_log.batch_disposition, 'ignored_superseded')
+        self.assertFalse(submission.ai_processing_run_id.batch_requested)
+
+    def test_submission_status_reports_batch_provider_wait(self):
+        self.resource.ai_action = 'mark_scanned_exam'
+        submission = self._create_submissions(1)
+        model = self._create_batch_model()
+        run = self.env['aps.ai.run'].create({
+            'submission_id': submission.id,
+            'requested_by_id': self.env.user.id,
+            'state': 'awaiting_batch',
+            'batch_requested': True,
+            'batch_model_id': model.id,
+            'batch_input_fingerprint': submission._get_ai_batch_marking_fingerprint(model),
+        })
+        call_log = self._create_batch_success_log(model, run.id)
+        call_log.write({'state': 'batch_submitted'})
+        run.write({'batch_waiting_log_id': call_log.id})
+        submission.ai_processing_run_id = run
+
+        self.assertEqual(
+            submission.ai_processing_status,
+            'Submitted to an AI batch; waiting for results.',
+        )
+
+    def test_submission_status_marks_run_failures_as_errors(self):
+        self.resource.ai_action = 'mark_scanned_exam'
+        submission = self._create_submissions(1)
+        run = self.env['aps.ai.run'].create({
+            'submission_id': submission.id,
+            'requested_by_id': self.env.user.id,
+            'state': 'failed',
+            'error_message': 'No embedded images were found.',
+        })
+        submission.ai_processing_run_id = run
+
+        self.assertTrue(submission.ai_processing_status_error)
+        self.assertEqual(
+            submission.ai_processing_status,
+            'AI processing failed: No embedded images were found.',
+        )
 
     def test_run_fails_before_dispatch_when_question_and_model_answer_are_image_only(self):
         resource = self.env['aps.resources'].create({

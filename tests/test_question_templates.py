@@ -29,6 +29,17 @@ class TestQuestionTemplates(TransactionCase):
         })
         return template
 
+    def test_internal_ai_action_is_not_selectable(self):
+        resource_actions = self.env['aps.resources']._fields['ai_action'].get_values(
+            self.env,
+        )
+        mass_update_actions = self.env[
+            'aps.resource.mass.update.wizard'
+        ]._fields['ai_action_value'].get_values(self.env)
+
+        self.assertNotIn('mark_submission_use_answer', resource_actions)
+        self.assertNotIn('mark_submission_use_answer', mass_update_actions)
+
     def test_all_matching_templates_are_ordered_and_applied_additively(self):
         paper = self._resource('Template Paper')
         section = self._resource(

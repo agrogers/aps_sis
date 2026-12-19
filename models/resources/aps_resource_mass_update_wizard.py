@@ -1,6 +1,8 @@
 from odoo import models, fields, api, _
 from odoo.exceptions import UserError
 
+from .model import _ai_action_selection
+
 
 class APSResourceMassUpdateWizard(models.TransientModel):
     _name = 'aps.resource.mass.update.wizard'
@@ -162,12 +164,12 @@ class APSResourceMassUpdateWizard(models.TransientModel):
         string='Value', domain=[('enabled', '=', True)],
     )
     update_ai_action = fields.Boolean(string='AI Action')
-    ai_action_value = fields.Selection([
-        ('none', 'None'), ('mark_submission', 'Mark Submission'),
-        ('mark_submission_use_answer', '--Dont Use---'),
-        ('mark_scanned_exam', 'Mark Scanned Exam'),
-        ('manual', 'Manual Action'),
-    ], string='Value')
+    ai_action_value = fields.Selection(_ai_action_selection, string='Value')
+    update_ai_mode = fields.Boolean(string='AI Mode')
+    ai_mode_value = fields.Selection([
+        ('immediate', 'Immediate'),
+        ('batch', 'Batch'),
+    ], string='Value', default='immediate')
     _AI_BOOLEAN_FIELDS = (
         'ai_use_model_answer', 'ai_use_question', 'ai_merge_responses',
         'ai_merge_response_chunks', 'ai_use_notes', 'ai_use_supporting_resources',
@@ -341,6 +343,8 @@ class APSResourceMassUpdateWizard(models.TransientModel):
             updates['ai_prompt_ids'] = [(6, 0, self.ai_prompt_ids_value.ids)]
         if self.update_ai_action:
             updates['ai_action'] = self.ai_action_value
+        if self.update_ai_mode:
+            updates['ai_mode'] = self.ai_mode_value
 
         for field_name in (
             'auto_assign', 'auto_assign_date', 'auto_assign_end_date',

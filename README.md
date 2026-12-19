@@ -446,18 +446,30 @@ APSResourceSubmission (state: complete)  +  score stored
 result_percent computed → feeds analytics
 ```
 
-### 3. Freeform Scanned-Exam Marking
+### 3. Adhoc and Structured Exam Processing
+
+#### Mark Adhoc Exam
 
 To mark a paper from scans without a resource-level question, model answer, rubric, or maximum mark:
 
-1. Set the resource's **AI Action** to **Mark Scanned Exam**.
+1. Set the resource's **AI Action** to **Mark Adhoc Exam**.
 2. Optionally attach enabled AI prompts whose names contain **Freeform Assessment** to add resource-specific instructions. The module seeds **Freeform Assessment - General Guidance**; its instructions and any other matching prompts are combined in sequence.
-3. Configure an enabled vision-capable AI model for the resource.
-4. Paste every scanned page into the student's answer in page order.
+3. Configure an enabled vision-capable AI model for the resource and paste every scanned page into the student's answer in page order.
 
-The system analyzes one image at a time, appends question-level feedback, and uses an Odoo table of contents with Q1/Q2 as H1, lettered parts as H2, and roman-numeral subparts as H3. A final pass summarizes performance and question-group marks. The saved score and maximum are calculated from the validated question marks and printed mark allocations. Marking starts automatically on submission; a teacher can also run it again.
+The system analyzes one image at a time, identifies questions and student answers, appends question-level feedback, and uses an Odoo table of contents with Q1/Q2 as H1, lettered parts as H2, and roman-numeral subparts as H3. A final pass summarizes performance and question-group marks. The saved score and maximum are calculated from the validated question marks and printed mark allocations. Processing starts automatically on submission; a teacher can also mark it immediately.
 
 An unclear question or missing/unreadable maximum mark does not stop analysis of the remaining questions or pages. The answer is assessed qualitatively where possible, flagged for teacher review, and shown in the feedback. Known-mark subtotals exclude unscored items; no complete paper score is saved when any item or page remains unassessed. The OCR Required resource tag does not trigger transcription for this action. Separate submission and exam-import OCR flows require a model marked **Supports OCR**; vision models must also have **Supports Vision** enabled. Because no official marking scheme is supplied, AI marks are indicative and should be reviewed by a teacher.
+
+#### Mark Structured Exam
+
+Set **AI Action** to **Mark Structured Exam** when the submitted paper has a matching question resource and student submission for each answer. On submission, the existing **Import Student Answers** processor detects answer regions, crops them, and appends the crops to the matching submissions. The existing exam-import mapping is used when configured; Exam resources without an import mapping use the printed resource-ID workflow. Missing or ambiguous target submissions are skipped and reported.
+
+#### AI Mode
+
+For either exam action, **AI Mode** is configured on the resource and defaults to **Immediate**. Select **Batch** to submit image analysis through the AI batch workflow; this requires an enabled OpenRouter batch model with vision support. Immediate marking or answer-import actions cancel requests not yet dispatched and prevent results from already-submitted batches from being applied.
+
+The submission form shows the current processing state, including queued work,
+active marking/import, and batch requests waiting for provider results.
 
 ### 4. OpenRouter Batch Marking
 

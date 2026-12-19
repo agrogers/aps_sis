@@ -178,6 +178,36 @@ class TestExamSubmissionAnswerImport(TransactionCase):
             'status_message': 'Running...',
         })
 
+    def _queue_auto_structured_import(self, ai_mode):
+        importer, _section, _target = self._create_import()
+        self.parent_resource.write({
+            'ai_action': 'mark_structured_exam',
+            'ai_mode': ai_mode,
+        })
+        self.source_submission.write({'state': 'submitted'})
+        run_model = self.env['aps.ai.run']
+        if ai_mode == 'batch':
+            self.model.supports_batch = True
+            with (
+                patch.object(type(run_model), '_queue_background_processing', autospec=True),
+                patch.object(
+                    type(self.env['aps.ai.model']),
+                    '_get_batch_generation_candidate',
+                    return_value=self.model,
+                ),
+                patch.object(
+                    type(self.source_submission),
+                    '_get_exam_answer_import_prompt_text',
+                    return_value='Test answer import prompt',
+                ),
+            ):
+                run = self.source_submission._cron_process_one_auto_ai_marking()
+        else:
+            with patch.object(type(run_model), '_queue_background_processing', autospec=True):
+                run = self.source_submission._cron_process_one_auto_ai_marking()
+        self.assertEqual(run.import_id, importer)
+        return run
+
     def _create_repeated_i_sections(self, importer, section):
         page = importer.page_ids.filtered(
             lambda record: record.document_type == 'question',
@@ -905,6 +935,75 @@ class TestExamSubmissionAnswerImport(TransactionCase):
         self.assertEqual(run.ai_model_id, self.model)
         self.assertFalse(run.batch_requested)
         queue.assert_called_once()
+
+    def test_structured_exam_submission_queues_immediate_answer_import(self):
+        self.assertEqual(self.parent_resource.ai_mode, 'immediate')
+
+        run = self._queue_auto_structured_import('immediate')
+
+        self.assertEqual(run.processor_key, 'exam_submission_answers')
+        self.assertEqual(run.request_origin, 'automatic')
+        self.assertFalse(run.batch_requested)
+        self.assertEqual(self.source_submission.ai_processing_run_id, run)
+        self.assertEqual(self.source_submission.ai_processing_status, run.status_message)
+
+    def test_structured_exam_submission_queues_batch_answer_import(self):
+        run = self._queue_auto_structured_import('batch')
+
+        self.assertEqual(run.processor_key, 'exam_submission_answers')
+        self.assertEqual(run.request_origin, 'automatic')
+        self.assertTrue(run.batch_requested)
+        self.assertEqual(run.batch_model_id, self.model)
+
+    def test_immediate_import_cancels_queued_batch_request(self):
+        importer, _section, _target = self._create_import()
+        self.model.supports_batch = True
+        batch_run = self.env['aps.ai.run'].sudo().create({
+            'submission_id': self.source_submission.id,
+            'import_id': importer.id,
+            'requested_by_id': self.env.uid,
+            'fingerprint': self.source_submission._get_exam_answer_import_fingerprint(),
+            'processor_key': 'exam_submission_answers',
+            'state': 'awaiting_batch',
+            'batch_requested': True,
+            'batch_model_id': self.model.id,
+            'batch_input_fingerprint': self.source_submission._get_exam_answer_import_batch_fingerprint(
+                self.model,
+                importer,
+            ),
+        })
+        call_log = self.model._create_call_log(
+            request_type='exam_answer_import',
+            endpoint='https://example.invalid/chat/completions',
+            request_payload='{}',
+            response_text=False,
+            prompt_tokens=0,
+            completion_tokens=0,
+            estimated_cost=0.0,
+            duration_ms=0,
+            state='success',
+        )
+        call_log.write({
+            'state': 'batch_queued',
+            'batch_run_model': 'aps.ai.run',
+            'batch_run_id': batch_run.id,
+            'batch_request_hash': 'test-answer-import-request',
+            'batch_request_payload': '{}',
+            'batch_disposition': 'pending',
+        })
+        batch_run.write({'batch_waiting_log_id': call_log.id})
+
+        with (
+            patch.object(type(self.source_submission), '_get_current_faculty', return_value=True),
+            patch.object(type(self.env['aps.ai.run']), '_queue_background_processing', autospec=True),
+        ):
+            self.source_submission.action_import_student_answers()
+
+        self.assertEqual(batch_run.state, 'skipped')
+        self.assertEqual(call_log.state, 'cancelled')
+        self.assertEqual(call_log.batch_disposition, 'cancelled')
+        self.assertFalse(call_log.batch_request_payload)
+        self.assertFalse(self.source_submission.ai_processing_run_id.batch_requested)
 
     def test_import_preflight_error_is_only_stored_as_error_detail(self):
         importer, _section, _target = self._create_import()

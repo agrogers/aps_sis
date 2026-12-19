@@ -64,7 +64,7 @@
                 </div>
             </div>
             <div class="o_exam_region_editor_content" t-if="state.data">
-                <div class="o_exam_region_cards">
+                <div class="o_exam_region_cards" t-ref="pageCards" t-on-scroll="onCardsScroll">
                     <t t-foreach="regions" t-as="region" t-key="this._regionKey(region)">
                         <div class="o_exam_region_card">
                             <div class="o_exam_region_card_header">

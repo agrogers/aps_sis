@@ -199,6 +199,7 @@
 			'aps_sis/static/tests/teacher_dashboard.test.js',
 			'aps_sis/static/tests/resource_hierarchy_table.test.js',
 			'aps_sis/static/tests/exam_builder.test.js',
+			'aps_sis/static/tests/exam_section_editor.test.js',
 			'aps_sis/static/tests/submission_feedback_viewer.test.js',
 		],
 	},

@@ -141,6 +141,23 @@ class APSAIRun(models.Model):
                 return
             submission.write({'submission_ocr_state': 'running'})
             return
+        if self.processor_key == 'exam_submission_answers':
+            if self.request_origin == 'automatic' and not submission._is_auto_ai_marking_enabled():
+                self.write({
+                    'state': 'skipped',
+                    'status_message': _('Skipped because structured exam processing is no longer enabled.'),
+                    'error_message': False,
+                    'finished_at': fields.Datetime.now(),
+                })
+                submission._reset_auto_ai_marking_state()
+                return
+            if self.request_origin == 'automatic':
+                submission.write({
+                    'ai_auto_mark_state': 'running',
+                    'ai_auto_mark_run_id': self.id,
+                    'ai_processing_run_id': self.id,
+                })
+            return
         if submission._has_pending_submission_ocr():
             self.write({
                 'state': 'failed',

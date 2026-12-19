@@ -45,12 +45,26 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
     def action_batch_import_student_answers(self):
         return self._action_import_student_answers(batch_requested=True)
 
-    def _action_import_student_answers(self, batch_requested=False):
+    def _action_import_student_answers(self, batch_requested=False, request_origin='manual'):
         self.ensure_one()
-        if not self._get_current_faculty():
+        is_automatic = request_origin == 'automatic'
+        if not is_automatic and not self._get_current_faculty():
             raise AccessError(_('Only faculty can import exam answers.'))
-        if not self.can_import_student_answers:
+        if not self.can_import_student_answers and not is_automatic:
             raise UserError(_('Student answers can only be imported for Past Paper or Exam resources.'))
+
+        if (
+            not is_automatic
+            and not self.ai_auto_mark_run_id
+            and self.ai_auto_mark_state in ('pending', 'retry')
+        ):
+            self.sudo().write({
+                'ai_auto_mark_state': 'idle',
+                'ai_auto_mark_attempt_count': 0,
+                'ai_auto_mark_last_error': False,
+            })
+        if not batch_requested:
+            self._supersede_active_batch_ai_runs()
 
         fingerprint = self._get_exam_answer_import_fingerprint()
         image_tags = self._get_answer_image_tags()
@@ -63,17 +77,20 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
             self.resource_id.type_id.name == 'Exam'
             and not all_imports
         )
-        preflight_error = False
+        preflight_error = (
+            _('Student answers can only be imported for Past Paper or Exam resources.')
+            if not self.can_import_student_answers else False
+        )
         model = False
         batch_model = False
 
-        if not resource_id_mode and len(imports) != 1:
+        if not preflight_error and not resource_id_mode and len(imports) != 1:
             preflight_error = _(
                 'Expected one completed exam import for this resource, but found %s.'
             ) % len(imports)
-        elif not image_tags:
+        elif not preflight_error and not image_tags:
             preflight_error = _('No embedded images were found in the Answer HTML.')
-        elif batch_requested:
+        elif not preflight_error and batch_requested:
             batch_model = self.env['aps.ai.model']._get_batch_generation_candidate(
                 require_vision=True,
             )
@@ -89,7 +106,7 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
                     )
                 except UserError as error:
                     preflight_error = str(error)
-        else:
+        elif not preflight_error:
             try:
                 model = self._get_exam_answer_import_model(
                     importer if not resource_id_mode else False,
@@ -107,19 +124,38 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
                 ('state', 'in', ('queued', 'running', 'awaiting_batch')),
             ], limit=1)
             if active_run:
+                self.sudo().write({'ai_processing_run_id': active_run.id})
+                if is_automatic:
+                    self.sudo().write({
+                        'ai_auto_mark_state': (
+                            'awaiting_batch'
+                            if active_run.state == 'awaiting_batch'
+                            else 'running' if active_run.state == 'running' else 'pending'
+                        ),
+                        'ai_auto_mark_run_id': active_run.id,
+                    })
                 return self._exam_answer_import_run_notification(active_run)
 
+        attempt_number = (
+            (self.ai_auto_mark_attempt_count or 0) + 1
+            if is_automatic else 0
+        )
         run_values = {
             'submission_id': self.id,
             'import_id': importer.id if importer else False,
-            'requested_by_id': self.env.user.id,
+            'requested_by_id': self._get_ai_run_requested_by_id(request_origin),
+            'request_origin': request_origin,
+            'attempt_number': attempt_number,
             'fingerprint': fingerprint,
             'processor_key': _EXAM_ANSWER_IMPORT_PROCESSOR,
             'ai_model_id': model.id if model else False,
             'state': 'failed' if preflight_error else 'queued',
             'status_message': (
                 _('Import preflight failed.')
-                if preflight_error else _('Queued student answer import...')
+                if preflight_error
+                else _('Queued and waiting for AI Batch dispatch...')
+                if batch_requested
+                else _('Queued student answer import...')
             ),
             'error_message': preflight_error or False,
             'exam_answer_import_result_log': False,
@@ -137,9 +173,26 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
                 ),
             })
         run = self.env['aps.ai.run'].sudo().create(run_values)
+        values = {'ai_processing_run_id': run.id}
+        if is_automatic:
+            values.update({
+                'ai_auto_mark_state': 'failed' if preflight_error else 'pending',
+                'ai_auto_mark_attempt_count': attempt_number,
+                'ai_auto_mark_last_error': preflight_error or False,
+                'ai_auto_mark_run_id': run.id,
+            })
+        self.sudo().write(values)
         if not preflight_error:
             run._queue_background_processing()
         return self._exam_answer_import_run_notification(run)
+
+    def _start_auto_structured_exam_import(self):
+        self.ensure_one()
+        self._action_import_student_answers(
+            batch_requested=self.ai_mode == 'batch',
+            request_origin='automatic',
+        )
+        return self.ai_processing_run_id
 
     @staticmethod
     def _exam_answer_import_run_notification(run):
@@ -1606,6 +1659,13 @@ class APSResourceSubmissionExamAnswerImport(models.Model):
             'finished_at': fields.Datetime.now(),
             'duration_ms': int((time.perf_counter() - started_perf) * 1000),
         })
+        if run.request_origin == 'automatic':
+            self.sudo().write({
+                'ai_auto_mark_state': 'completed' if state == 'completed' else 'failed',
+                'ai_auto_mark_last_error': error_message or False,
+                'ai_auto_mark_run_id': run.id,
+                'ai_processing_run_id': run.id,
+            })
 
     def _process_exam_submission_answer_import(self, run, started_perf):
         self.ensure_one()
